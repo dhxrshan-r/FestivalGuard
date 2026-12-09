@@ -318,3 +318,22 @@ def test_csrnet_loads_and_estimates() -> None:
 def test_resolve_accepts_paths_and_urls(path) -> None:
     url = resolve_database_url(path)  # type: ignore[arg-type]
     assert url.startswith("sqlite:///")
+
+
+def test_video_upload_starts_monitoring(tmp_path: Path, monkeypatch) -> None:
+    """Chunked streamed upload path (HF blank-start regression)."""
+    clip = Path("sample_videos/demo_festival_clip.mp4")
+    if not clip.exists():
+        pytest.skip("demo clip not present")
+    client, _db = _make_client(tmp_path, monkeypatch)
+    with client:
+        hdr = _admin_headers(client)
+        with open(clip, "rb") as fh:
+            res = client.post(
+                "/api/monitoring/upload",
+                headers=hdr,
+                files={"file": ("demo_festival_clip.mp4", fh, "video/mp4")},
+            )
+        assert res.status_code == 200, res.text
+        assert res.json()["started"] is True
+        assert client.post("/api/monitoring/stop", headers=hdr).status_code == 200

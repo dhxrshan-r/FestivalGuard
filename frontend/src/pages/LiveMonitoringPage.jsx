@@ -98,8 +98,12 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
         }
         const formData = new FormData();
         formData.append('file', uploadFile);
+        // No client timeout for uploads: large clips over remote proxies
+        // (e.g. Hugging Face) routinely exceed the default 15s API timeout,
+        // which surfaced as a generic "Failed to start monitoring."
         await api.post('/monitoring/upload', formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 0,
         });
       } else {
         await api.post('/monitoring/start', {
@@ -112,7 +116,14 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       setStreamNonce((n) => n + 1);
       onRefreshStatus?.();
     } catch (err) {
-      setError(apiErrorMessage(err, 'Failed to start monitoring.'));
+      setError(
+        apiErrorMessage(
+          err,
+          'Failed to start monitoring. The upload/start request did not complete — ' +
+            'try a shorter or smaller clip (720p H.264 MP4 recommended), then press Start again.'
+        )
+      );
+      onRefreshStatus?.();
     }
   };
 

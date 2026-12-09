@@ -766,11 +766,32 @@ def create_app(
                 Path(prev).unlink()
             except Exception:
                 pass
+        # Stream the upload to disk in chunks (never load a whole video into
+        # RAM). Reject oversized files with a clear message instead of a
+        # proxy/timeout failure (observed on Hugging Face free stages).
+        max_bytes = 512 * 1024 * 1024
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-        content = await file.read()
-        tmp.write(content)
-        tmp.flush()
-        tmp.close()
+        total = 0
+        try:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    tmp.close()
+                    Path(tmp.name).unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Video file exceeds the 512 MB upload limit. "
+                        "Please trim the clip or compress it (720p H.264 recommended).",
+                    )
+                tmp.write(chunk)
+        finally:
+            tmp.close()
+        if total == 0:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         app.state.uploaded_temp_path = tmp.name
 
         ok, msg = proc.start(tmp.name, file.filename or "Uploaded Video", is_live=False)
