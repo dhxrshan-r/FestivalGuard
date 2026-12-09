@@ -1,16 +1,26 @@
 import axios from 'axios';
 
 const TOKEN_KEY = 'fg_jwt_token';
+const REFRESH_KEY = 'fg_refresh_token';
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
 }
 
-export function setToken(token) {
+export function getRefreshToken() {
+  return localStorage.getItem(REFRESH_KEY);
+}
+
+export function setToken(token, refreshToken) {
   if (token) {
     localStorage.setItem(TOKEN_KEY, token);
   } else {
     localStorage.removeItem(TOKEN_KEY);
+  }
+  if (refreshToken) {
+    localStorage.setItem(REFRESH_KEY, refreshToken);
+  } else if (!token) {
+    localStorage.removeItem(REFRESH_KEY);
   }
 }
 
@@ -26,6 +36,41 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// One silent refresh attempt on 401 (rotating refresh token), then retry once.
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const original = error.config;
+    const url = original?.url || '';
+    const isAuthEndpoint =
+      url.includes('/auth/login') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/bootstrap-admin');
+    if (
+      error.response?.status !== 401 ||
+      !original ||
+      original._retried ||
+      isAuthEndpoint ||
+      !getRefreshToken()
+    ) {
+      return Promise.reject(error);
+    }
+    original._retried = true;
+    try {
+      const { data } = await axios.post('/api/auth/refresh', {
+        refresh_token: getRefreshToken(),
+      });
+      setToken(data.access_token, data.refresh_token);
+      original.headers = original.headers || {};
+      original.headers.Authorization = `Bearer ${data.access_token}`;
+      return api(original);
+    } catch (refreshErr) {
+      setToken(null);
+      return Promise.reject(refreshErr);
+    }
+  }
+);
 
 export function buildWsUrl(path) {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';

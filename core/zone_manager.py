@@ -14,7 +14,9 @@ from utils.helpers import hex_to_bgr
 
 @dataclass
 class Zone:
-    """Normalized rectangular Region of Interest (ROI)."""
+    """Normalized Region of Interest: rectangle, or polygon when ``polygon``
+    is set (list of normalized [x, y] points). Polygon membership overrides
+    the bounding rectangle for point tests."""
 
     name: str
     x1: float
@@ -25,9 +27,16 @@ class Zone:
     is_pathway: bool = False
     enabled: bool = True
     color: str = "#3B82F6"
+    zone_type: str = "general"
+    polygon: Optional[List[Tuple[float, float]]] = None
+    expected_direction_deg: Optional[float] = None
+    max_people: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if data.get("polygon") is not None:
+            data["polygon"] = [[float(x), float(y)] for x, y in data["polygon"]]
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Zone":
@@ -41,6 +50,30 @@ class Zone:
             y1, y2 = y2, y1
         area_raw = data.get("area_sqm", 25.0)
         area_sqm = float(area_raw) if area_raw is not None and float(area_raw) > 0 else None
+        polygon = None
+        raw_poly = data.get("polygon")
+        if isinstance(raw_poly, (list, tuple)) and len(raw_poly) >= 3:
+            pts = []
+            for pt in raw_poly:
+                if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                    pts.append(
+                        (
+                            min(max(float(pt[0]), 0.0), 1.0),
+                            min(max(float(pt[1]), 0.0), 1.0),
+                        )
+                    )
+            if len(pts) >= 3:
+                polygon = pts
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                x1, x2 = min(xs), max(xs)
+                y1, y2 = min(ys), max(ys)
+        exp_dir_raw = data.get("expected_direction_deg")
+        expected_direction_deg = (
+            float(exp_dir_raw) % 360.0 if exp_dir_raw is not None else None
+        )
+        max_people_raw = data.get("max_people")
+        max_people = int(max_people_raw) if max_people_raw is not None and int(max_people_raw) > 0 else None
         return cls(
             name=str(data.get("name", "Zone")),
             x1=x1,
@@ -51,7 +84,23 @@ class Zone:
             is_pathway=bool(data.get("is_pathway", False)),
             enabled=bool(data.get("enabled", True)),
             color=str(data.get("color", "#3B82F6")),
+            zone_type=str(data.get("zone_type") or "general"),
+            polygon=polygon,
+            expected_direction_deg=expected_direction_deg,
+            max_people=max_people,
         )
+
+    def to_pixel_polygon(
+        self, frame_width: int, frame_height: int
+    ) -> Optional[np.ndarray]:
+        """Normalized polygon as an int32 pixel polygon, or None for rectangles."""
+        if not self.polygon:
+            return None
+        pts = np.array(
+            [[int(round(x * frame_width)), int(round(y * frame_height))] for x, y in self.polygon],
+            dtype=np.int32,
+        )
+        return pts
 
     def to_pixel_rect(self, frame_width: int, frame_height: int) -> Tuple[int, int, int, int]:
         """Convert normalized coordinates to pixel (x1, y1, x2, y2)."""
@@ -81,10 +130,31 @@ def get_bottom_center_norm(
     return (min(max(cx, 0.0), 1.0), min(max(by, 0.0), 1.0))
 
 
+def is_point_in_polygon(
+    x_norm: float, y_norm: float, polygon: List[Tuple[float, float]]
+) -> bool:
+    """Ray-casting point-in-polygon test in normalized coordinates."""
+    inside = False
+    n = len(polygon)
+    if n < 3:
+        return False
+    x1, y1 = polygon[-1]
+    for i in range(n):
+        x2, y2 = polygon[i]
+        if (y1 > y_norm) != (y2 > y_norm):
+            xinters = (x2 - x1) * (y_norm - y1) / (y2 - y1 + 1e-12) + x1
+            if x_norm < xinters:
+                inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
 def is_point_in_zone(x_norm: float, y_norm: float, zone: Zone) -> bool:
     """Check if normalized point (x_norm, y_norm) falls inside zone bounds."""
     if not zone.enabled:
         return False
+    if zone.polygon:
+        return is_point_in_polygon(x_norm, y_norm, zone.polygon)
     return zone.x1 <= x_norm <= zone.x2 and zone.y1 <= y_norm <= zone.y2
 
 
@@ -95,6 +165,19 @@ def compute_bbox_zone_overlap(
     frame_height: int,
 ) -> float:
     """Compute fraction of zone area covered by a bounding box."""
+    if zone.polygon:
+        poly = zone.to_pixel_polygon(frame_width, frame_height)
+        assert poly is not None
+        mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
+        cv2.fillPoly(mask, [poly], 1)
+        zone_area = max(1, int(mask.sum()))
+        bx1, by1, bx2, by2 = [int(round(v)) for v in bbox_xyxy]
+        bx1, by1 = max(0, bx1), max(0, by1)
+        bx2, by2 = min(frame_width, bx2), min(frame_height, by2)
+        if bx2 <= bx1 or by2 <= by1:
+            return 0.0
+        inter = int(mask[by1:by2, bx1:bx2].sum())
+        return float(inter / float(zone_area))
     zx1, zy1, zx2, zy2 = zone.to_pixel_rect(frame_width, frame_height)
     zone_area = max(1, (zx2 - zx1) * (zy2 - zy1))
     bx1, by1, bx2, by2 = bbox_xyxy
@@ -145,7 +228,12 @@ class ZoneManager:
         return [z for z in self.zones if z.enabled]
 
     def get_pathway_zones(self) -> List[Zone]:
-        return [z for z in self.zones if z.enabled and z.is_pathway]
+        return [
+            z
+            for z in self.zones
+            if z.enabled
+            and (z.is_pathway or z.zone_type in ("walkway", "emergency_route"))
+        ]
 
     def analyze_zones(
         self,
@@ -171,16 +259,32 @@ class ZoneManager:
             else:
                 density = None
                 density_level = "Unconfigured"
+                if zone.max_people:
+                    ratio = count / float(zone.max_people)
+                    density_level = (
+                        "Critical" if ratio >= 1.0 else
+                        "High" if ratio >= 0.75 else
+                        "Moderate" if ratio >= 0.5 else "Low"
+                    )
 
             results[zone.name] = {
                 "zone": zone.name,
+                "zone_type": zone.zone_type,
                 "count": count,
                 "area_sqm": zone.area_sqm,
                 "estimated_density": density,
+                # Uncalibrated unless area_sqm was physically measured for this view.
+                "density_basis": "configured_area" if density is not None else "count_only",
                 "density_level": density_level,
                 "color": RISK_COLORS.get(density_level, zone.color),
                 "is_pathway": zone.is_pathway,
                 "track_ids": track_ids,
+                "expected_direction_deg": zone.expected_direction_deg,
+                "max_people": zone.max_people,
+                "occupancy_ratio": (
+                    round(count / zone.max_people, 3) if zone.max_people else None
+                ),
+                "polygon": zone.to_dict().get("polygon"),
             }
         return results
 
@@ -203,8 +307,13 @@ class ZoneManager:
             else:
                 bgr = hex_to_bgr(zone.color)
 
-            cv2.rectangle(overlay, (px1, py1), (px2, py2), bgr, -1)
-            cv2.rectangle(annotated, (px1, py1), (px2, py2), bgr, 2)
+            poly = zone.to_pixel_polygon(w, h)
+            if poly is not None:
+                cv2.fillPoly(overlay, [poly], bgr)
+                cv2.polylines(annotated, [poly], True, bgr, 2)
+            else:
+                cv2.rectangle(overlay, (px1, py1), (px2, py2), bgr, -1)
+                cv2.rectangle(annotated, (px1, py1), (px2, py2), bgr, 2)
 
             if stat:
                 if stat["estimated_density"] is not None:

@@ -20,6 +20,7 @@ from core.notifier import NotificationDispatcher
 from core.risk_engine import RiskEngine
 from core.zone_manager import ZoneManager
 from detection.crowd_detector import CrowdDetector
+from detection.csrnet_detector import CSRNetDetector
 from detection.fall_detector import FallDetector
 from detection.heatmap_generator import HeatmapGenerator
 from detection.motion_detector import MotionDetector
@@ -55,6 +56,13 @@ class VideoProcessor:
         self.fall_detector = FallDetector()
         self.pathway_detector = PathwayDetector()
         self.motion_detector = MotionDetector()
+        self.csrnet_detector = CSRNetDetector(device=self.model_manager.device)
+        self._last_csrnet_summary: Dict[str, Any] = {
+            "available": False,
+            "estimated_count": None,
+            "status": "not_run",
+            "model_name": self.csrnet_detector.status["model_name"],
+        }
         self.heatmap_generator = HeatmapGenerator()
         self.notifier = NotificationDispatcher(db=self.db, settings=self.settings)
         self.alert_engine = AlertEngine(
@@ -104,6 +112,16 @@ class VideoProcessor:
             "people_count": 0,
             "peak_count": 0,
             "avg_count": 0.0,
+            "unique_tracked_count": 0,
+            "entry_count": 0,
+            "exit_count": 0,
+            "active_track_ids": [],
+            "csrnet": {
+                "available": False,
+                "estimated_count": None,
+                "status": "not_run",
+                "model_name": "csrnet_shanghaitech_best.pth",
+            },
             "trend_label": "Stable",
             "trend_slope": 0.0,
             "max_density": None,
@@ -283,10 +301,20 @@ class VideoProcessor:
             if self.status in ("Active", "Processing", "Paused"):
                 self.status = "Offline"
 
+    @property
+    def csrnet_status(self) -> Dict[str, Any]:
+        return dict(self.csrnet_detector.status)
+
     def reset(self) -> None:
         """Stop processing and clear transient runtime counters and buffers."""
         self.stop()
         with self._lock:
+            self._last_csrnet_summary = {
+                "available": False,
+                "estimated_count": None,
+                "status": "not_run",
+                "model_name": self.csrnet_detector.status["model_name"],
+            }
             self.crowd_detector.reset()
             self.fall_detector.reset()
             self.pathway_detector.reset()
@@ -576,6 +604,10 @@ class VideoProcessor:
                 "avg_count": self.crowd_detector.average_count,
                 "trend_label": "Stable",
                 "trend_slope": 0.0,
+                "unique_tracked_count": len(self.crowd_detector._seen_track_ids),
+                "entry_count": self.crowd_detector.entry_count,
+                "exit_count": self.crowd_detector.exit_count,
+                "active_track_ids": sorted(self.crowd_detector._active_track_ids),
             }
 
         person_dets = crowd_res["person_detections"]
@@ -648,9 +680,35 @@ class VideoProcessor:
                     cfg.get("motion_high_pixel_ratio_threshold", 0.18)
                 ),
                 current_time=now_logic,
+                zone_stats=zone_stats,
+                counterflow_persistence_sec=float(cfg.get("counterflow_persistence_sec", 3.0)),
+                counterflow_min_intensity=float(cfg.get("counterflow_min_intensity", 0.8)),
+                counterflow_tolerance_deg=float(cfg.get("counterflow_angle_tolerance_deg", 60.0)),
+                bottleneck_duration_sec=float(cfg.get("bottleneck_duration_sec", 10.0)),
+                bottleneck_min_people=int(cfg.get("bottleneck_min_people", 8)),
             )
         else:
             motion_result = self.motion_detector._empty_result()
+
+        # 5b. Optional CSRNet dense crowd estimation (interval-gated, opt-in).
+        csrnet_density_map = None
+        if cfg.get("enable_csrnet", False):
+            interval = max(1, int(cfg.get("enable_csrnet_interval", 5)))
+            if (self.processed_frames % interval) == 0:
+                csrnet_result = self.csrnet_detector.estimate(frame_bgr)
+                csrnet_density_map = csrnet_result.pop("density_map", None)
+                csrnet_result["status"] = (
+                    "ok" if csrnet_result.get("available") else "unavailable"
+                )
+                self._last_csrnet_summary = csrnet_result
+            csrnet_summary = dict(self._last_csrnet_summary)
+        else:
+            csrnet_summary = {
+                "available": False,
+                "estimated_count": None,
+                "status": "disabled",
+                "model_name": self.csrnet_detector.status["model_name"],
+            }
 
         # 6. Occupancy heatmap accumulation
         self.heatmap_generator.update(person_dets, w, h)
@@ -669,6 +727,8 @@ class VideoProcessor:
             annotated = self.heatmap_generator.overlay(
                 annotated, alpha=float(cfg.get("heatmap_alpha", 0.42))
             )
+        if cfg.get("enable_csrnet", False) and cfg.get("enable_csrnet_overlay", False) and csrnet_density_map is not None:
+            annotated = self.csrnet_detector.density_overlay(annotated, csrnet_density_map)
         annotated = self.zone_manager.draw_zones(annotated, zone_stats)
         if cfg.get("enable_crowd", True) or cfg.get("enable_pathway", True):
             annotated = CrowdDetector.draw_detections(
@@ -708,6 +768,11 @@ class VideoProcessor:
             "people_count": crowd_res["person_count"],
             "peak_count": crowd_res["peak_count"],
             "avg_count": crowd_res["avg_count"],
+            "unique_tracked_count": crowd_res.get("unique_tracked_count", 0),
+            "entry_count": crowd_res.get("entry_count", 0),
+            "exit_count": crowd_res.get("exit_count", 0),
+            "active_track_ids": crowd_res.get("active_track_ids", []),
+            "csrnet": csrnet_summary,
             "trend_label": crowd_res["trend_label"],
             "trend_slope": crowd_res["trend_slope"],
             "max_density": max_density,

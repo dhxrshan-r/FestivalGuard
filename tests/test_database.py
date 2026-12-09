@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import cv2
-import numpy as np
 
 from core.model_manager import ModelManager
 from detection.video_processor import VideoProcessor

@@ -242,7 +242,48 @@ export default function IncidentsPage({ user }) {
                     </Button>
                   )}
 
-                  {inc.status !== 'Resolved' && perms.resolve_incident && (
+                  {inc.status !== 'Resolved' && inc.status !== 'Dismissed' && inc.status !== 'Closed' && perms.resolve_incident && (
+                    <Button
+                      variant="outlined"
+                      onClick={() =>
+                        runAction(
+                          () => api.post(`/incidents/${inc.id}/status`, { status: 'In Progress' }),
+                          `Marked ${inc.id} In Progress`
+                        )
+                      }
+                    >
+                      Mark In Progress
+                    </Button>
+                  )}
+
+                  {inc.status !== 'Resolved' && inc.status !== 'Dismissed' && inc.status !== 'Closed' && perms.assign_incident && (
+                    <Box sx={{ display: 'flex', gap: 1 }}>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="False-positive reason..."
+                        value={notes[inc.id] || ''}
+                        onChange={(e) => setNotes({ ...notes, [inc.id]: e.target.value })}
+                      />
+                      <Button
+                        variant="outlined"
+                        color="error"
+                        onClick={() =>
+                          runAction(
+                            () =>
+                              api.post(`/incidents/${inc.id}/dismiss`, {
+                                reason: notes[inc.id] || 'Dismissed by operator',
+                              }),
+                            `Dismissed ${inc.id}`
+                          )
+                        }
+                      >
+                        Dismiss
+                      </Button>
+                    </Box>
+                  )}
+
+                  {inc.status !== 'Resolved' && inc.status !== 'Dismissed' && inc.status !== 'Closed' && perms.resolve_incident && (
                     <Box sx={{ display: 'flex', gap: 1 }}>
                       <TextField
                         size="small"

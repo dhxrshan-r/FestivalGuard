@@ -378,6 +378,13 @@ class FallDetector:
             label = "Posture Monitoring"
         else:
             label = "Normal Posture"
+        # Temporal state machine label (NORMAL -> UNSTABLE/POSSIBLE -> FALL/LYING).
+        state = {
+            "Normal Posture": "NORMAL",
+            "Posture Monitoring": "POSSIBLE_FALL",
+            "Possible Fall": "FALL_DETECTED",
+            "Sustained Lying Posture": "SUSTAINED_LYING",
+        }[label]
 
         cx = (bbox[0] + bbox[2]) / 2.0
         cy = (bbox[1] + bbox[3]) / 2.0
@@ -401,6 +408,12 @@ class FallDetector:
             "duration_sec": duration,
             "confirmed_candidate": confirmed,
             "label": label,
+            "state": state,
+            "cue_flags": {
+                k: bool(cues[k])
+                for k in cues
+                if k.startswith("cue_") and isinstance(cues[k], bool)
+            },
             "zone_name": zone_name,
         }
 

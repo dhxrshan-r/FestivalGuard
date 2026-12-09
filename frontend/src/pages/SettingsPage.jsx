@@ -41,7 +41,7 @@ export default function SettingsPage({ user }) {
       setReadiness(sRes.data.notification_readiness || {});
       const nlRes = await api.get('/notifications/logs?limit=30');
       setNotifLogs(nlRes.data || []);
-      if (user?.permissions?.view_all_incidents) {
+      if (user?.permissions?.view_audit_logs) {
         const alRes = await api.get('/audit-logs?limit=50');
         setAuditLogs(alRes.data || []);
       }
@@ -65,7 +65,7 @@ export default function SettingsPage({ user }) {
       const { data } = await api.put('/settings', settings);
       setSettings(data.settings);
       setReadiness(data.notification_readiness);
-      setMsg('Settings saved to SQLite.');
+      setMsg('Settings saved to the configured database.');
     } catch (e) {
       setErr(e.response?.data?.detail || 'Failed to save settings.');
     }
@@ -141,6 +141,10 @@ export default function SettingsPage({ user }) {
               ['pathway_blockage_duration_sec', 'Pathway Blockage Duration (s)'],
               ['fall_persistence_sec', 'Fall Persistence (s)'],
               ['motion_sensitivity', 'Motion Sensitivity (x baseline)'],
+              ['counterflow_persistence_sec', 'Counter-Flow Persistence (s)'],
+              ['bottleneck_duration_sec', 'Gate Bottleneck Duration (s)'],
+              ['bottleneck_min_people', 'Bottleneck Min People'],
+              ['enable_csrnet_interval', 'CSRNet Every Nth Frame'],
               ['alert_cooldown_sec', 'Alert Cooldown (s)'],
             ].map(([k, label]) => (
               <Grid item xs={12} sm={6} md={3} key={k}>
@@ -156,6 +160,30 @@ export default function SettingsPage({ user }) {
               </Grid>
             ))}
           </Grid>
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mt: 1.5 }}>
+            {[
+              ['enable_csrnet', 'Enable CSRNet dense estimation (experimental)'],
+              ['enable_csrnet_overlay', 'CSRNet density overlay on video'],
+              ['enable_motion', 'Optical flow motion analysis'],
+              ['enable_heatmap', 'Detection occupancy heatmap'],
+            ].map(([k, label]) => (
+              <FormControlLabel
+                key={k}
+                control={
+                  <Checkbox
+                    checked={Boolean(settings[k])}
+                    disabled={!canEdit}
+                    onChange={(e) => setSettings({ ...settings, [k]: e.target.checked })}
+                  />
+                }
+                label={label}
+              />
+            ))}
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            Thresholds are configurable engineering defaults requiring calibration for the
+            venue/camera pair; they are not certified safety standards.
+          </Typography>
           {canEdit && (
             <Button variant="contained" sx={{ mt: 2 }} onClick={saveSettings}>
               Save Camera & Thresholds

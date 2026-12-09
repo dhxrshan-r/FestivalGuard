@@ -6,6 +6,7 @@ import {
   Checkbox,
   FormControlLabel,
   Grid,
+  MenuItem,
   Paper,
   Slider,
   TextField,
@@ -20,7 +21,25 @@ import {
   Popup,
   Rectangle,
   Tooltip as LeafletTooltip,
+  useMapEvents,
 } from 'react-leaflet';
+
+const ZONE_TYPES = [
+  'general', 'entry_gate', 'exit_gate', 'walkway', 'stage_front', 'emergency_route', 'restricted',
+];
+
+function PolygonPicker({ activeIdx, onPick }) {
+  useMapEvents({
+    click(e) {
+      if (activeIdx !== null && activeIdx !== undefined) onPick(activeIdx, e.latlng);
+    },
+  });
+  return null;
+}
+
+function polygonToLatLngs(polygon) {
+  return (polygon || []).map(([x, y]) => [(1 - Number(y)) * 100, Number(x) * 100]);
+}
 import { api } from '../api/client';
 import StatusChip from '../components/StatusChip';
 import { RISK_COLORS } from '../theme';
@@ -42,6 +61,7 @@ export default function VenueMapPage({ user, telemetrySnap }) {
   const [zones, setZones] = useState([]);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
+  const [polygonModeIdx, setPolygonModeIdx] = useState(null);
 
   useEffect(() => {
     api.get('/zones').then(({ data }) => setZones(data || [])).catch(() => {});
@@ -51,6 +71,27 @@ export default function VenueMapPage({ user, telemetrySnap }) {
 
   const updateZoneField = (idx, key, val) => {
     setZones((prev) => prev.map((z, i) => (i === idx ? { ...z, [key]: val } : z)));
+  };
+
+  const handleMapPick = (idx, latlng) => {
+    const x = Math.min(1, Math.max(0, Number(latlng.lng) / 100));
+    const y = Math.min(1, Math.max(0, 1 - Number(latlng.lat) / 100));
+    setZones((prev) =>
+      prev.map((z, i) => {
+        if (i !== idx) return z;
+        const polygon = [...(z.polygon || []), [Number(x.toFixed(4)), Number(y.toFixed(4))]];
+        const xs = polygon.map((p) => p[0]);
+        const ys = polygon.map((p) => p[1]);
+        return {
+          ...z,
+          polygon,
+          x1: Math.min(...xs),
+          x2: Math.max(...xs),
+          y1: Math.min(...ys),
+          y2: Math.max(...ys),
+        };
+      })
+    );
   };
 
   const handleSave = async () => {
@@ -64,6 +105,13 @@ export default function VenueMapPage({ user, telemetrySnap }) {
         y1: Math.min(Number(z.y1), Number(z.y2) - 0.02),
         y2: Math.max(Number(z.y2), Number(z.y1) + 0.02),
         area_sqm: z.area_sqm ? Number(z.area_sqm) : 0,
+        zone_type: z.zone_type || 'general',
+        polygon: z.polygon && z.polygon.length >= 3 ? z.polygon : null,
+        expected_direction_deg:
+          z.expected_direction_deg === '' || z.expected_direction_deg == null
+            ? null
+            : Number(z.expected_direction_deg),
+        max_people: z.max_people ? Number(z.max_people) : null,
       }));
       const { data } = await api.put('/zones', payload);
       setZones(data);
@@ -106,6 +154,7 @@ export default function VenueMapPage({ user, telemetrySnap }) {
                 maxZoom={4}
                 style={{ height: '100%', width: '100%', background: '#EFF6FF' }}
               >
+                <PolygonPicker activeIdx={polygonModeIdx} onPick={handleMapPick} />
                 {/* Stage structure marker */}
                 <Polygon
                   positions={[
@@ -145,6 +194,31 @@ export default function VenueMapPage({ user, telemetrySnap }) {
                     const stat = zoneStats[z.name];
                     const level = stat?.density_level || 'Low';
                     const color = RISK_COLORS[level] || z.color || '#3B82F6';
+                    if (z.polygon && z.polygon.length >= 3) {
+                      return (
+                        <Polygon
+                          key={z.name}
+                          positions={polygonToLatLngs(z.polygon)}
+                          pathOptions={{
+                            color,
+                            weight: z.is_pathway ? 3 : 2,
+                            dashArray: z.is_pathway ? '5 4' : undefined,
+                            fillOpacity: 0.28,
+                          }}
+                        >
+                          <Popup>
+                            <b>{z.name}</b> (polygon zone, {z.zone_type || 'general'})
+                            <br />
+                            People: {stat?.count ?? 0}
+                            <br />
+                            Level: {level}
+                          </Popup>
+                          <LeafletTooltip direction="center" permanent>
+                            {z.name}: {stat?.count ?? 0}
+                          </LeafletTooltip>
+                        </Polygon>
+                      );
+                    }
                     return (
                       <Rectangle
                         key={z.name}
@@ -240,6 +314,66 @@ export default function VenueMapPage({ user, telemetrySnap }) {
                       onChange={(e) => updateZoneField(idx, 'area_sqm', Number(e.target.value))}
                     />
                   </Box>
+
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+                    <TextField
+                      select
+                      size="small"
+                      label="Zone Type"
+                      sx={{ width: 170 }}
+                      value={z.zone_type || 'general'}
+                      disabled={!canEdit}
+                      onChange={(e) => updateZoneField(idx, 'zone_type', e.target.value)}
+                    >
+                      {ZONE_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+                    </TextField>
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Expected Dir° (0=E,90=S)"
+                      sx={{ width: 170 }}
+                      value={z.expected_direction_deg ?? ''}
+                      disabled={!canEdit}
+                      onChange={(e) => updateZoneField(idx, 'expected_direction_deg', e.target.value === '' ? null : Number(e.target.value))}
+                    />
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Max People (optional)"
+                      sx={{ width: 150 }}
+                      value={z.max_people ?? ''}
+                      disabled={!canEdit}
+                      onChange={(e) => updateZoneField(idx, 'max_people', e.target.value === '' ? null : Number(e.target.value))}
+                    />
+                  </Box>
+
+                  {canEdit && (
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1, alignItems: 'center' }}>
+                      <Button
+                        size="small"
+                        variant={polygonModeIdx === idx ? 'contained' : 'outlined'}
+                        onClick={() => setPolygonModeIdx(polygonModeIdx === idx ? null : idx)}
+                      >
+                        {polygonModeIdx === idx ? 'Click map to add points…' : 'Draw Polygon'}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="warning"
+                        disabled={!(z.polygon && z.polygon.length > 0)}
+                        onClick={() => updateZoneField(idx, 'polygon', null)}
+                      >
+                        Clear Polygon
+                      </Button>
+                      <Typography variant="caption" color="text.secondary">
+                        {z.polygon && z.polygon.length >= 3
+                          ? `Polygon active (${z.polygon.length} pts) — membership uses polygon`
+                          : z.polygon && z.polygon.length > 0
+                            ? `Polygon draft (${z.polygon.length} pts, need ≥3)`
+                            : 'Rectangle zone (sliders below)'}
+                      </Typography>
+                    </Box>
+                  )}
 
                   <Grid container spacing={1} sx={{ mt: 0.5 }}>
                     {[

@@ -109,19 +109,25 @@ class AlertEngine:
         # 2. Pathway blockage (already persistence-checked inside PathwayDetector)
         for p_name, p_stat in pathway_results.items():
             if p_stat.get("status") == "Blocked":
+                is_emergency = p_stat.get("zone_type") == "emergency_route"
+                inc_type = (
+                    "Potential Emergency Exit Blockage" if is_emergency else "Pathway Blockage"
+                )
                 desc = (
-                    f"Pathway blockage detected in {p_name}: "
+                    f"{'Potential emergency exit blockage' if is_emergency else 'Pathway blockage'}"
+                    f" detected in {p_name}: "
                     f"{p_stat.get('occupant_count', 0)} occupants/objects, "
                     f"overlap {p_stat.get('overlap_ratio', 0.0):.0%} for "
                     f"{p_stat.get('blocked_duration_sec', 0.0):.1f}s."
                 )
                 alert = self._emit_or_update(
-                    incident_type="Pathway Blockage",
-                    severity="High",
+                    incident_type=inc_type,
+                    severity="Critical" if is_emergency else "High",
                     camera_name=camera_name,
                     zone_name=p_name,
                     description=desc,
                     measurements={
+                        "zone_type": p_stat.get("zone_type", "walkway"),
                         "occupant_count": p_stat.get("occupant_count", 0),
                         "overlap_ratio": round(p_stat.get("overlap_ratio", 0.0), 3),
                         "blocked_duration_sec": round(
@@ -198,6 +204,69 @@ class AlertEngine:
                     "dominant_direction_deg": round(
                         motion_result.get("dominant_angle_deg", 0.0), 1
                     ),
+                },
+                frame_bgr=annotated_frame,
+                video_timestamp=video_timestamp,
+                now=now,
+            )
+            if alert:
+                generated_alerts.append(alert)
+
+        # 5. Counter-flow movement (optical flow vs configured expected direction)
+        for cf in (motion_result or {}).get("counterflow_results", []) or []:
+            if not cf.get("alert_triggered", False):
+                continue
+            z_name = cf.get("zone", "Monitored Crowd Area")
+            desc = (
+                f"Counter-flow movement in {z_name}: dominant direction "
+                f"{cf.get('dominant_angle_deg', 0.0):.0f}° vs expected "
+                f"{cf.get('expected_direction_deg', 0.0):.0f}° "
+                f"(diff {cf.get('angle_diff_deg', 0.0):.0f}°, sustained "
+                f"{cf.get('duration_sec', 0.0):.1f}s). Requires human verification."
+            )
+            alert = self._emit_or_update(
+                incident_type="Counter-Flow Movement",
+                severity="High",
+                camera_name=camera_name,
+                zone_name=z_name,
+                description=desc,
+                measurements={
+                    "dominant_angle_deg": cf.get("dominant_angle_deg"),
+                    "expected_direction_deg": cf.get("expected_direction_deg"),
+                    "angle_diff_deg": cf.get("angle_diff_deg"),
+                    "intensity": cf.get("intensity"),
+                    "direction_consistency": cf.get("direction_consistency"),
+                    "duration_sec": cf.get("duration_sec"),
+                },
+                frame_bgr=annotated_frame,
+                video_timestamp=video_timestamp,
+                now=now,
+            )
+            if alert:
+                generated_alerts.append(alert)
+
+        # 6. Potential gate bottleneck (sustained accumulation at gate zones)
+        for bn in (motion_result or {}).get("bottleneck_results", []) or []:
+            if not bn.get("alert_triggered", False):
+                continue
+            z_name = bn.get("zone", "Gate")
+            desc = (
+                f"Potential gate bottleneck in {z_name}: {bn.get('people_count', 0)} people "
+                f"(from {bn.get('first_count', 0)}), sustained "
+                f"{bn.get('duration_sec', 0.0):.1f}s. Requires human verification."
+            )
+            alert = self._emit_or_update(
+                incident_type="Potential Gate Bottleneck",
+                severity="High",
+                camera_name=camera_name,
+                zone_name=z_name,
+                description=desc,
+                measurements={
+                    "people_count": bn.get("people_count"),
+                    "first_count": bn.get("first_count"),
+                    "intensity": bn.get("intensity"),
+                    "duration_sec": bn.get("duration_sec"),
+                    "zone_type": bn.get("zone_type"),
                 },
                 frame_bgr=annotated_frame,
                 video_timestamp=video_timestamp,
@@ -288,6 +357,17 @@ class AlertEngine:
         )
         self._last_alert_time[key] = now
         self._active_incident_ids[key] = inc_id
+        try:
+            self.db.insert_detection_event(
+                camera_name=camera_name,
+                zone_name=zone_name,
+                event_type=incident_type,
+                severity=severity,
+                measurements=measurements,
+                incident_id=inc_id,
+            )
+        except Exception as exc:  # evidence logging must not break alerting
+            logger.warning("Failed to record detection event: %s", exc)
         created = self.db.get_incident(inc_id)
         if created and self.notifier is not None:
             self.notifier.notify_incident(created)

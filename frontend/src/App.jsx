@@ -5,15 +5,19 @@ import {
   Button,
   Divider,
   Drawer,
+  IconButton,
   List,
   ListItemButton,
   ListItemIcon,
   ListItemText,
   Toolbar,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import DashboardIcon from '@mui/icons-material/Dashboard';
 import VideocamIcon from '@mui/icons-material/Videocam';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import MapIcon from '@mui/icons-material/Map';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import AssessmentIcon from '@mui/icons-material/Assessment';
@@ -21,7 +25,11 @@ import SettingsIcon from '@mui/icons-material/Settings';
 import MonitorHeartIcon from '@mui/icons-material/MonitorHeart';
 import ShieldIcon from '@mui/icons-material/Shield';
 import LogoutIcon from '@mui/icons-material/Logout';
-import { api, buildWsUrl, getToken, setToken } from './api/client';
+import MenuIcon from '@mui/icons-material/Menu';
+import StorageIcon from '@mui/icons-material/Storage';
+import PsychologyIcon from '@mui/icons-material/Psychology';
+import FactCheckIcon from '@mui/icons-material/FactCheck';
+import { api, buildWsUrl, getRefreshToken, getToken, setToken } from './api/client';
 import StatusChip from './components/StatusChip';
 import LoginPage from './pages/LoginPage';
 import OverviewPage from './pages/OverviewPage';
@@ -31,20 +39,33 @@ import IncidentsPage from './pages/IncidentsPage';
 import AnalyticsPage from './pages/AnalyticsPage';
 import SettingsPage from './pages/SettingsPage';
 import SystemHealthPage from './pages/SystemHealthPage';
+import CamerasPage from './pages/CamerasPage';
+import DatasetsModelsPage from './pages/DatasetsModelsPage';
+import AuditLogsPage from './pages/AuditLogsPage';
 
 const DRAWER_WIDTH = 248;
+const NAVY = '#0B1F3A';
 
+// permission: null = any authenticated user; otherwise requires that user permission.
+// The backend enforces every permission independently — this only hides nav entries.
 const NAV_ITEMS = [
-  { id: 'overview', label: 'Overview', icon: <DashboardIcon /> },
-  { id: 'live', label: 'Live Monitoring', icon: <VideocamIcon /> },
-  { id: 'map', label: 'Venue Map & Zones', icon: <MapIcon /> },
-  { id: 'incidents', label: 'Incident Management', icon: <WarningAmberIcon /> },
-  { id: 'analytics', label: 'Analytics & Reports', icon: <AssessmentIcon /> },
-  { id: 'settings', label: 'Settings & Admin', icon: <SettingsIcon /> },
-  { id: 'health', label: 'System Health', icon: <MonitorHeartIcon /> },
+  { id: 'overview', label: 'Overview', icon: <DashboardIcon />, permission: null },
+  { id: 'live', label: 'Live Monitoring', icon: <VideocamIcon />, permission: null },
+  { id: 'cameras', label: 'Camera Management', icon: <PhotoCameraIcon />, permission: 'view_cameras' },
+  { id: 'map', label: 'Venue Map & Zones', icon: <MapIcon />, permission: null },
+  { id: 'incidents', label: 'Incident Management', icon: <WarningAmberIcon />, permission: null },
+  { id: 'analytics', label: 'Analytics & Reports', icon: <AssessmentIcon />, permission: null },
+  { id: 'datasets', label: 'Dataset Management', icon: <StorageIcon />, permission: null },
+  { id: 'models', label: 'Model Management', icon: <PsychologyIcon />, permission: null },
+  { id: 'settings', label: 'Settings & Admin', icon: <SettingsIcon />, permission: null },
+  { id: 'audit', label: 'Audit Logs', icon: <FactCheckIcon />, permission: 'view_audit_logs' },
+  { id: 'health', label: 'System Health', icon: <MonitorHeartIcon />, permission: null },
 ];
 
 export default function App() {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [hasUsers, setHasUsers] = useState(true);
   const [user, setUser] = useState(null);
@@ -83,24 +104,44 @@ export default function App() {
   useEffect(() => {
     if (!user) return undefined;
     refreshStatus();
-    const ws = new WebSocket(buildWsUrl('/api/ws/telemetry'));
-    wsRef.current = ws;
-    ws.onmessage = (evt) => {
-      try {
-        setTelemetrySnap(JSON.parse(evt.data));
-      } catch {
-        // Ignore malformed frame
-      }
+    let cancelled = false;
+    let reconnectTimer = null;
+    const connect = () => {
+      if (cancelled) return;
+      const ws = new WebSocket(buildWsUrl('/api/ws/telemetry'));
+      wsRef.current = ws;
+      ws.onmessage = (evt) => {
+        try {
+          setTelemetrySnap(JSON.parse(evt.data));
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+      ws.onclose = () => {
+        if (!cancelled) reconnectTimer = setTimeout(connect, 3000);
+      };
+      ws.onerror = () => {
+        try { ws.close(); } catch { /* ignore */ }
+      };
     };
+    connect();
     return () => {
-      ws.close();
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      try { wsRef.current?.close(); } catch { /* ignore */ }
     };
   }, [user]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await api.post('/auth/logout', { refresh_token: getRefreshToken() || undefined });
+    } catch {
+      // Token may already be expired; clearing locally is sufficient.
+    }
     setToken(null);
     setUser(null);
     setTelemetrySnap(null);
+    setPage('overview');
   };
 
   if (!authReady) {
@@ -111,13 +152,65 @@ export default function App() {
     return <LoginPage hasUsers={hasUsers} onAuthenticated={(u) => setUser(u)} />;
   }
 
+  const visibleNav = NAV_ITEMS.filter(
+    (item) => !item.permission || Boolean(user.permissions?.[item.permission])
+  );
+
+  const navContent = (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <ShieldIcon sx={{ color: '#60A5FA' }} />
+        <Typography variant="h6" sx={{ color: '#FFFFFF' }}>FestivalGuard</Typography>
+      </Box>
+      <Divider sx={{ borderColor: 'rgba(255,255,255,0.15)' }} />
+      <List sx={{ flexGrow: 1, px: 1 }}>
+        {visibleNav.map((item) => (
+          <ListItemButton
+            key={item.id}
+            selected={page === item.id}
+            onClick={() => { setPage(item.id); setMobileOpen(false); }}
+            sx={{
+              borderRadius: 1.5,
+              my: 0.25,
+              color: '#CBD5E1',
+              '& .MuiListItemIcon-root': { color: '#93C5FD', minWidth: 38 },
+              '&.Mui-selected': {
+                backgroundColor: 'rgba(59,130,246,0.35)',
+                color: '#FFFFFF',
+              },
+              '&.Mui-selected .MuiListItemIcon-root': { color: '#FFFFFF' },
+              '&:hover': { backgroundColor: 'rgba(255,255,255,0.08)' },
+            }}
+          >
+            <ListItemIcon>{item.icon}</ListItemIcon>
+            <ListItemText primary={item.label} />
+          </ListItemButton>
+        ))}
+      </List>
+      <Divider sx={{ borderColor: 'rgba(255,255,255,0.15)' }} />
+      <Box sx={{ p: 2 }}>
+        <Button
+          variant="outlined"
+          fullWidth
+          startIcon={<LogoutIcon />}
+          onClick={handleLogout}
+          sx={{ color: '#E2E8F0', borderColor: 'rgba(255,255,255,0.3)' }}
+        >
+          Sign Out
+        </Button>
+      </Box>
+    </Box>
+  );
+
+  const drawerWidth = isMobile ? 0 : DRAWER_WIDTH;
+
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       <AppBar
         position="fixed"
         sx={{
-          width: `calc(100% - ${DRAWER_WIDTH}px)`,
-          ml: `${DRAWER_WIDTH}px`,
+          width: `calc(100% - ${drawerWidth}px)`,
+          ml: `${drawerWidth}px`,
           bgcolor: '#FFFFFF',
           color: '#0F172A',
           borderBottom: '1px solid #E2E8F0',
@@ -125,62 +218,53 @@ export default function App() {
         elevation={0}
       >
         <Toolbar sx={{ justifyContent: 'space-between' }}>
-          <Typography variant="subtitle1" fontWeight={600}>
-            AI-Powered Festival Safety Monitor — React + FastAPI Control Room
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            {isMobile && (
+              <IconButton edge="start" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+                <MenuIcon />
+              </IconButton>
+            )}
+            <Typography variant="subtitle1" fontWeight={600} noWrap>
+              AI-Powered Festival Safety Monitor — Control Room
+            </Typography>
+          </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             <StatusChip label={telemetrySnap?.status || 'Offline'} />
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
               {user.username} ({user.role})
             </Typography>
           </Box>
         </Toolbar>
       </AppBar>
 
-      <Drawer
-        variant="permanent"
-        sx={{
-          width: DRAWER_WIDTH,
-          flexShrink: 0,
-          '& .MuiDrawer-paper': {
+      {!isMobile && (
+        <Drawer
+          variant="permanent"
+          sx={{
             width: DRAWER_WIDTH,
-            boxSizing: 'border-box',
-            bgcolor: '#FFFFFF',
-            borderRight: '1px solid #E2E8F0',
-          },
-        }}
+            flexShrink: 0,
+            '& .MuiDrawer-paper': {
+              width: DRAWER_WIDTH,
+              boxSizing: 'border-box',
+              bgcolor: NAVY,
+              borderRight: '1px solid #1E3A5F',
+            },
+          }}
+        >
+          {navContent}
+        </Drawer>
+      )}
+      <Drawer
+        variant="temporary"
+        open={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+        ModalProps={{ keepMounted: true }}
+        sx={{ '& .MuiDrawer-paper': { width: DRAWER_WIDTH, bgcolor: NAVY } }}
       >
-        <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-          <ShieldIcon color="primary" />
-          <Typography variant="h6">FestivalGuard</Typography>
-        </Box>
-        <Divider />
-        <List sx={{ flexGrow: 1 }}>
-          {NAV_ITEMS.map((item) => (
-            <ListItemButton
-              key={item.id}
-              selected={page === item.id}
-              onClick={() => setPage(item.id)}
-            >
-              <ListItemIcon sx={{ minWidth: 38 }}>{item.icon}</ListItemIcon>
-              <ListItemText primary={item.label} />
-            </ListItemButton>
-          ))}
-        </List>
-        <Divider />
-        <Box sx={{ p: 2 }}>
-          <Button
-            variant="outlined"
-            fullWidth
-            startIcon={<LogoutIcon />}
-            onClick={handleLogout}
-          >
-            Sign Out
-          </Button>
-        </Box>
+        {navContent}
       </Drawer>
 
-      <Box component="main" sx={{ flexGrow: 1, p: 3, mt: 8 }}>
+      <Box component="main" sx={{ flexGrow: 1, p: { xs: 1.5, sm: 3 }, mt: 8, minWidth: 0 }}>
         {page === 'overview' && <OverviewPage telemetrySnap={telemetrySnap} />}
         {page === 'live' && (
           <LiveMonitoringPage
@@ -189,10 +273,14 @@ export default function App() {
             onRefreshStatus={refreshStatus}
           />
         )}
+        {page === 'cameras' && <CamerasPage user={user} />}
         {page === 'map' && <VenueMapPage user={user} telemetrySnap={telemetrySnap} />}
         {page === 'incidents' && <IncidentsPage user={user} />}
         {page === 'analytics' && <AnalyticsPage user={user} />}
+        {page === 'datasets' && <DatasetsModelsPage initialTab={0} />}
+        {page === 'models' && <DatasetsModelsPage initialTab={1} />}
         {page === 'settings' && <SettingsPage user={user} />}
+        {page === 'audit' && <AuditLogsPage />}
         {page === 'health' && <SystemHealthPage />}
       </Box>
     </Box>

@@ -77,8 +77,26 @@ class RiskEngine:
                         f"{float(f_item.get('duration_sec', 0.0)):.1f}s)"
                     )
 
+        # 3b. Zone max-people occupancy (when configured, independent of density)
+        for z_name, stat in zone_stats.items():
+            ratio = stat.get("occupancy_ratio")
+            if ratio is not None and ratio >= 1.0:
+                max_rank = max(max_rank, SEVERITY_RANK["High"])
+                risk_score = max(risk_score, 80)
+                factors.append(f"{z_name} at/over configured maximum ({stat.get('count')} people)")
+
         # 4. Sudden crowd movement risk
         if motion_result:
+            for cf in motion_result.get("counterflow_results", []) or []:
+                if cf.get("alert_triggered"):
+                    max_rank = max(max_rank, SEVERITY_RANK["High"])
+                    risk_score = max(risk_score, 74)
+                    factors.append(f"Counter-flow in {cf.get('zone', '?')}")
+            for bn in motion_result.get("bottleneck_results", []) or []:
+                if bn.get("alert_triggered"):
+                    max_rank = max(max_rank, SEVERITY_RANK["High"])
+                    risk_score = max(risk_score, 76)
+                    factors.append(f"Potential gate bottleneck in {bn.get('zone', '?')}")
             m_class = motion_result.get("classification", "Normal Movement")
             if m_class == "Possible Crowd Surge":
                 max_rank = max(max_rank, SEVERITY_RANK["Critical"])

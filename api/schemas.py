@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +10,36 @@ from pydantic import BaseModel, Field
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1)
     password: str = Field(..., min_length=1)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=10)
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class CameraPayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    source_type: str = Field(
+        default="Sample Video",
+        description="Sample Video | Local Webcam | RTSP / IP Camera URL | Uploaded Video",
+    )
+    source_ref: Optional[str] = Field(default=None, max_length=2048)
+    enabled: bool = True
+
+
+class CameraUpdatePayload(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    source_type: Optional[str] = None
+    source_ref: Optional[str] = Field(default=None, max_length=2048)
+    enabled: Optional[bool] = None
 
 
 class BootstrapAdminRequest(BaseModel):
@@ -40,6 +70,19 @@ class ZonePayload(BaseModel):
     is_pathway: bool = False
     enabled: bool = True
     color: str = "#3B82F6"
+    # M3 additions (all optional/backward compatible with rectangular zones)
+    zone_type: str = Field(
+        default="general",
+        description="entry_gate | exit_gate | walkway | stage_front | "
+        "emergency_route | restricted | general",
+    )
+    polygon: Optional[List[List[float]]] = Field(
+        default=None,
+        description="Optional normalized [[x,y],...] polygon (>=3 points). "
+        "When present it overrides the rectangle for membership tests.",
+    )
+    expected_direction_deg: Optional[float] = Field(default=None, ge=0.0, le=360.0)
+    max_people: Optional[int] = Field(default=None, ge=0)
 
 
 class AssignIncidentRequest(BaseModel):
@@ -48,6 +91,19 @@ class AssignIncidentRequest(BaseModel):
 
 class ResolveIncidentRequest(BaseModel):
     resolution_notes: str = Field(default="", max_length=500)
+
+
+class IncidentStatusRequest(BaseModel):
+    status: str = Field(
+        ...,
+        description="Acknowledged | Assigned | In Progress | Resolved | Closed | Dismissed",
+    )
+    assigned_to: Optional[str] = Field(default=None, max_length=80)
+    notes: str = Field(default="", max_length=1000)
+
+
+class DismissIncidentRequest(BaseModel):
+    reason: str = Field(default="", max_length=1000)
 
 
 class SeekRequest(BaseModel):

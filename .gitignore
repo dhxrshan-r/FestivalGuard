@@ -56,6 +56,10 @@ outputs/snapshots/*
 outputs/clips/*
 outputs/reports/*
 outputs/video_cache/*
+outputs/demo/
+outputs/evaluation/
+outputs/extracted_frames/
+outputs/training_artifacts/
 !outputs/snapshots/.gitkeep
 !outputs/clips/.gitkeep
 !outputs/reports/.gitkeep

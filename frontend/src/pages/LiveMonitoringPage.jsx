@@ -59,13 +59,18 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
     enable_pathway: true,
     enable_motion: true,
     enable_heatmap: false,
+    enable_csrnet: false,
+    enable_csrnet_overlay: false,
   });
+  const [registeredCameras, setRegisteredCameras] = useState([]);
+  const [selectedCameraId, setSelectedCameraId] = useState('');
 
   useEffect(() => {
     api.get('/monitoring/samples').then(({ data }) => {
       setSamples(data);
       if (data.length > 0) setSampleName(data[0]);
     }).catch(() => {});
+    api.get('/cameras').then(({ data }) => setRegisteredCameras(data || [])).catch(() => {});
     api.get('/settings').then(({ data }) => {
       if (data?.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
     }).catch(() => {});
@@ -84,7 +89,9 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
   const handleStart = async () => {
     setError('');
     try {
-      if (sourceType === 'Uploaded Video') {
+      if (selectedCameraId) {
+        await api.post(`/cameras/${selectedCameraId}/start-monitoring`);
+      } else if (sourceType === 'Uploaded Video') {
         if (!uploadFile) {
           setError('Please choose a video file to upload.');
           return;
@@ -211,6 +218,24 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
 
       <Paper sx={{ p: 2, mb: 2 }}>
         <Grid container spacing={2} alignItems="center">
+          {registeredCameras.length > 0 && (
+            <Grid item xs={12} md={3}>
+              <TextField
+                select
+                label="Registered Camera (optional)"
+                fullWidth
+                size="small"
+                value={selectedCameraId}
+                onChange={(e) => setSelectedCameraId(e.target.value)}
+                helperText={selectedCameraId ? 'Start will monitor this registered camera' : 'Overrides source selection when chosen'}
+              >
+                <MenuItem value="">— None (use source below) —</MenuItem>
+                {registeredCameras.map((c) => (
+                  <MenuItem key={c.id} value={c.id}>{c.name} ({c.status})</MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+          )}
           <Grid item xs={12} md={3}>
             <TextField
               select
@@ -328,6 +353,8 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
               ['enable_pathway', 'Pathway Block'],
               ['enable_motion', 'Optical Flow'],
               ['enable_heatmap', 'Heatmap'],
+              ['enable_csrnet', 'CSRNet Dense'],
+              ['enable_csrnet_overlay', 'CSRNet Overlay'],
             ].map(([key, label]) => (
               <FormControlLabel
                 key={key}
@@ -546,13 +573,33 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
               </Typography>
             </Box>
             <Typography variant="body2" sx={{ mt: 1 }}>
-              Visible People: <b>{tel.people_count ?? 0}</b> | Peak: <b>{tel.peak_count ?? 0}</b> |
-              Trend: <b>{tel.trend_label || 'Stable'}</b>
+              Visible People:{' '}
+              <b>{telemetrySnap?.status === 'Offline' ? '—' : tel.people_count ?? '—'}</b> | Peak:{' '}
+              <b>{tel.peak_count ?? 0}</b> | Trend: <b>{tel.trend_label || 'Stable'}</b>
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              Tracked (session): unique <b>{tel.unique_tracked_count ?? 0}</b> · entries{' '}
+              <b>{tel.entry_count ?? 0}</b> · exits <b>{tel.exit_count ?? 0}</b>
+              {tel.csrnet?.status === 'ok' && (
+                <> | CSRNet dense estimate: <b>{tel.csrnet.estimated_count}</b> (experimental)</>
+              )}
+              {tel.csrnet?.status === 'unavailable' && <> | CSRNet: unavailable</>}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               Motion: {motion.classification || 'Normal Movement'} (Intensity:{' '}
               {(motion.intensity || 0).toFixed(2)})
             </Typography>
+            {(motion.counterflow_results || []).map((cf) => (
+              <Alert key={`cf-${cf.zone}`} severity={cf.alert_triggered ? 'error' : 'warning'} sx={{ mt: 1 }}>
+                Counter-flow in {cf.zone}: {cf.dominant_angle_deg}° vs expected{' '}
+                {cf.expected_direction_deg}° ({cf.duration_sec}s)
+              </Alert>
+            ))}
+            {(motion.bottleneck_results || []).map((bn) => (
+              <Alert key={`bn-${bn.zone}`} severity={bn.alert_triggered ? 'error' : 'warning'} sx={{ mt: 1 }}>
+                Potential gate bottleneck in {bn.zone}: {bn.people_count} people ({bn.duration_sec}s)
+              </Alert>
+            ))}
           </Paper>
 
           <Paper sx={{ p: 2, mb: 2 }}>
@@ -600,7 +647,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
             {falls.length > 0 ? (
               falls.map((f, idx) => (
                 <Alert key={idx} severity="warning" sx={{ mt: 1 }}>
-                  {f.label} (Track {f.track_id}) in {f.zone_name} — {f.duration_sec}s
+                  {f.label} [{f.state || '—'}] (Track {f.track_id}) in {f.zone_name} — {f.duration_sec}s
                 </Alert>
               ))
             ) : (

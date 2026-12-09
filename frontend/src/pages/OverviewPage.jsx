@@ -78,11 +78,12 @@ export default function OverviewPage({ telemetrySnap }) {
 
   const tel = telemetrySnap?.telemetry || {};
   const risk = tel.risk || {};
-  const activeAlerts = incidents.filter((i) => i.status !== 'Resolved').length;
+  const ACTIVE_STATUSES = ['Open', 'Acknowledged', 'Assigned', 'In Progress'];
+  const activeAlerts = incidents.filter((i) => ACTIVE_STATUSES.includes(i.status)).length;
   const openFalls = incidents.filter(
     (i) =>
       (i.incident_type === 'Possible Fall' || i.incident_type === 'Sustained Lying Posture') &&
-      i.status !== 'Resolved'
+      ACTIVE_STATUSES.includes(i.status)
   ).length;
   const peakPeople = Math.max(
     tel.peak_count || 0,
@@ -142,8 +143,12 @@ export default function OverviewPage({ telemetrySnap }) {
         <Grid item xs={12} sm={6} md={3}>
           <KpiCard
             label="Visible People"
-            value={tel.people_count ?? 0}
-            sub="Active frame detections"
+            value={telemetrySnap?.status === 'Offline' ? '—' : tel.people_count ?? '—'}
+            sub={
+              telemetrySnap?.status === 'Offline'
+                ? 'No stream running (measurement unavailable)'
+                : `Entries ${tel.entry_count ?? 0} · Exits ${tel.exit_count ?? 0} · Unique tracked ${tel.unique_tracked_count ?? 0}`
+            }
           />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>

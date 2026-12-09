@@ -20,7 +20,7 @@ app_port: 7860
 
 ## 1. Project Overview
 
-**FestivalGuard AI** is a local-first and cloud-deployable computer vision safety monitoring application that processes recorded video, sample clips, local webcams, or RTSP streams in real time on standard CPU laptops (8 GB RAM) with automatic CUDA GPU acceleration when available. It combines pretrained Ultralytics YOLOv8 models and OpenCV optical flow analysis inside a **React + Material UI** control-room web application backed by a **FastAPI** API/WebSocket/MJPEG server, **SQLite** persistence, multi-channel alert notifications, and **ReportLab** PDF reporting (plus a legacy standalone Streamlit UI in `app.py`).
+**FestivalGuard AI** is a local-first and cloud-deployable computer vision safety monitoring application that processes recorded video, sample clips, local webcams, or RTSP streams in real time on standard CPU laptops (8 GB RAM) with automatic CUDA GPU acceleration when available. It combines pretrained Ultralytics YOLOv8 models and OpenCV optical flow analysis inside a **React + Material UI** control-room web application backed by a **FastAPI** API/WebSocket/MJPEG server, **SQLAlchemy** persistence (SQLite for local development, PostgreSQL via `DATABASE_URL` for production, Alembic migrations), Argon2id + JWT authentication with refresh-token rotation, multi-channel alert notifications, and **ReportLab** PDF reporting (plus a frozen legacy standalone Streamlit UI in `app.py`).
 
 ---
 
@@ -32,11 +32,11 @@ Large public gatherings and festivals face acute operational safety risks: local
 ### Proposed Solution
 FestivalGuard AI provides an automated, privacy-preserving monitoring assistant that:
 1. Detects and tracks visible people (`YOLOv8n` + `ByteTrack`) without facial recognition or identity storage.
-2. Maps detections into user-configured Zones of Interest (`Entry Gate`, `Main Walkway`, `Stage Front`, `Emergency Exit`) to estimate crowd density and trend.
-3. Monitors walkways and emergency exits for sustained occupancy or COCO obstructions (`bicycle`, `car`, `motorcycle`, `chair`, etc.).
+2. Maps detections into user-configured Zones of Interest (`Entry Gate`, `Main Walkway`, `Stage Front`, `Emergency Exit`) — rectangles or drawn polygons — to estimate crowd density and trend.
+3. Monitors walkways and emergency exits for sustained occupancy or COCO obstructions (`bicycle`, `car`, `motorcycle`, `chair`, etc.), escalating emergency-route blockages separately.
 4. Evaluates human posture keypoints (`YOLOv8n-Pose`) across multiple geometric and temporal cues to flag suspected falls for human confirmation.
-5. Measures dense optical flow (`OpenCV Farneback`) to detect sudden movement spikes relative to a rolling baseline.
-6. Consolidates findings through a centralized Risk & Alert Engine into SQLite, complete with incident snapshots, operator workflow (`Open -> Acknowledged -> Assigned -> Resolved`), and downloadable ReportLab PDF / CSV reports.
+5. Measures dense optical flow (`OpenCV Farneback`) to detect sudden movement spikes relative to a rolling baseline, plus counter-flow (vs a per-zone configured expected direction) and gate-bottleneck accumulation.
+6. Consolidates findings through a centralized Risk & Alert Engine into the configured database (SQLite local / PostgreSQL production via SQLAlchemy + Alembic), complete with incident snapshots, operator workflow (`Open -> Acknowledged -> Assigned -> In Progress -> Resolved/Closed`, plus Dismiss for false positives), and downloadable ReportLab PDF / CSV reports. An optional CSRNet dense estimator exists but is disabled by default until its checkpoint is retrained and re-evaluated (measured MAE 320.85 — see `docs/model_evaluation.md`).
 
 ---
 
@@ -56,7 +56,7 @@ flowchart LR
     P --> R
     M --> R
     R --> A[AlertEngine: Persistence, 10s Cooldown, Snapshots]
-    A --> DB[(SQLite: incidents, metrics, settings, users)]
+    A --> DB[(SQLAlchemy DB: SQLite dev / PostgreSQL prod - incidents, metrics, users, cameras, events)]
     DB --> API[FastAPI Backend: REST, WebSocket Telemetry, MJPEG & H.264 Stream]
     H --> API
     API --> UI[React + MUI + Chart.js + Leaflet Control-Room Web App]
@@ -80,15 +80,15 @@ flowchart LR
 - **Fall & Lying-Person Candidate Detection (`detection/fall_detector.py`)**:
   - Uses `yolov8n-pose.pt` keypoints (nose, shoulders, hips, knees, ankles) with confidence filtering.
   - Combines 5 cues: torso angle from vertical, bounding-box aspect ratio, shoulder-hip vertical collapse, sudden posture change, and sustained duration (default `2.5s`) before flagging `Possible Fall` or `Sustained Lying Posture`.
-- **Sudden Crowd Movement (`detection/motion_detector.py`)**:
+- **Sudden Crowd Movement, Counter-Flow & Gate Bottleneck (`detection/motion_detector.py`)**:
   - Computes Farneback dense optical flow over resized grayscale frames masked to enabled zones.
-  - Tracks intensity, median flow, high-motion pixel ratio, dominant angle, directional consistency, and rolling baseline deviations.
+  - Tracks intensity, median flow, high-motion pixel ratio, dominant angle, directional consistency, and rolling baseline deviations; per-zone dominant direction is compared with an operator-configured expected direction (counter-flow stays inactive until configured), and gate zones are evaluated for sustained high/rising occupancy (bottleneck).
 - **Occupancy Heatmap (`detection/heatmap_generator.py`)**:
   - Accumulates actual person detection coordinates into a decaying grid with Gaussian blur and `COLORMAP_JET` overlay.
 - **Centralized Alert Engine & Incident Management (`core/alert_engine.py`, `utils/database.py`)**:
-  - Enforces persistence checks, ~10-second cooldowns, duplicate suppression, snapshot capture, and full SQLite workflow (`Open -> Acknowledged -> Assigned -> Resolved`) with response-time calculations.
+  - Enforces persistence checks, ~10-second cooldowns, duplicate suppression, snapshot capture, and full database workflow (`Open -> Acknowledged -> Assigned -> In Progress -> Resolved/Closed`, plus Dismiss) with response-time calculations. Every emitted alert also records a `detection_events` evidence row.
 - **Professional Control-Room Web App & Reports (`frontend/`, `api/`, `utils/report_generator.py`)**:
-  - **Primary Web Stack:** 7-page React + Material UI control room (`Overview`, `Live Monitoring`, `Venue Map & Zones`, `Incident Management`, `Analytics & Reports`, `Settings & Admin`, `System Health`) with JWT + RBAC authentication, live MJPEG + browser-transcoded H.264/WebM source playback, WebSocket telemetry, Leaflet venue zone mapping, Chart.js analytics, and ReportLab PDF / CSV downloads.
+  - **Primary Web Stack:** 11-nav React + Material UI control room (`Overview`, `Live Monitoring`, `Camera Management`, `Venue Map & Zones` incl. polygon drawing, `Incident Management`, `Analytics & Reports`, `Dataset Management`, `Model Management`, `Settings & Admin`, `Audit Logs`, `System Health`) with navy sidebar, permission-filtered navigation, JWT (Argon2id passwords, refresh rotation, lockout) + RBAC authentication, live MJPEG + browser-transcoded H.264/WebM source playback, WebSocket telemetry with reconnect, Leaflet venue zone mapping, Chart.js analytics, and ReportLab PDF / CSV downloads.
   - **Legacy Standalone Stack (`app.py`, `dashboard/`):** This system also includes the original 7-page dark-theme Streamlit + Plotly control-room dashboard (`Overview`, `Live Monitoring`, `Incident Management`, `Analytics & Reports`, `Camera & Zone Settings`, `System Health`, `About Project`) sharing the exact same `core/`, `detection/`, and `utils/` engine.
 
 ---
@@ -98,8 +98,8 @@ flowchart LR
 - **Backend & API:** Python 3.10 / 3.11, FastAPI, Uvicorn, WebSockets, Pydantic, HTTP Range Video Streaming
 - **Frontend Dashboard & Charts:** React 18, Vite, Material UI (`@mui/material`), Chart.js (`react-chartjs-2`), Leaflet (`react-leaflet`), Axios
 - **Computer Vision & AI:** Ultralytics (`YOLOv8n`, `YOLOv8n-Pose`), PyTorch, OpenCV, `lap` (ByteTrack), `ffmpeg` (H.264 browser transcoding)
-- **Data & Storage:** NumPy, Pandas, SQLite
-- **Reporting, Auth & Ops:** ReportLab, HS256 JWT + RBAC, `bcrypt`, `python-dotenv`, `psutil`
+- **Data & Storage:** NumPy, Pandas, SQLAlchemy 2.0 (SQLite local / PostgreSQL via `DATABASE_URL`), Alembic migrations
+- **Reporting, Auth & Ops:** ReportLab, HS256 JWT + RBAC with rotating refresh tokens, Argon2id (legacy bcrypt still verifies), `python-dotenv`, `psutil`
 - **Deployment & Testing:** Docker (multi-stage build), Docker Compose, Render Blueprint (`render.yaml`), `pytest`
 - **Legacy Standalone Dashboard Stack (Also Included):** Streamlit, Plotly (`app.py`, `dashboard/`, `.streamlit/config.toml`) sharing the same AI detection and SQLite backend
 
@@ -122,6 +122,9 @@ AI Powered Festival Safety Monitor/
 │       ├── components/StatusChip.jsx
 │       └── pages/
 │           ├── AnalyticsPage.jsx
+│           ├── AuditLogsPage.jsx
+│           ├── CamerasPage.jsx
+│           ├── DatasetsModelsPage.jsx
 │           ├── IncidentsPage.jsx
 │           ├── LiveMonitoringPage.jsx
 │           ├── LoginPage.jsx
@@ -135,13 +138,19 @@ AI Powered Festival Safety Monitor/
 │   ├── notifier.py
 │   ├── risk_engine.py
 │   └── zone_manager.py
+├── db/                         # SQLAlchemy models + DATABASE_URL session factory
+│   ├── models.py
+│   └── session.py
+├── migrations/                 # Alembic (baseline 0001, additive)
 ├── detection/
 │   ├── crowd_detector.py
+│   ├── csrnet_detector.py      # optional dense crowd (experimental checkpoint)
 │   ├── fall_detector.py
 │   ├── heatmap_generator.py
 │   ├── motion_detector.py
 │   ├── pathway_detector.py
 │   └── video_processor.py
+├── scripts/                    # setup/start/verify (ps1) + create_admin, validate_*, evaluate_models, run_demo
 ├── utils/
 │   ├── auth.py
 │   ├── database.py
@@ -201,7 +210,16 @@ pip install -r requirements.txt
 ### 3. Configure Environment Variables (Optional)
 ```powershell
 Copy-Item .env.example .env
-# Edit .env to set initial Admin / Operator / Volunteer passwords if using local login
+# Set a strong FESTIVALGUARD_JWT_SECRET (see .env.example for a generator one-liner).
+# DATABASE_URL defaults to SQLite (data/festivalguard.db); for PostgreSQL use e.g.
+# DATABASE_URL=postgresql+psycopg://festivalguard:<password>@127.0.0.1:5432/festivalguard
+```
+Or simply run `.\scripts\setup.ps1` (creates the venv, installs deps, seeds `.env`, migrates).
+
+### 3b. Database migrations & first Admin
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head   # additive; existing data preserved
+.\.venv\Scripts\python.exe scripts\create_admin.py   # interactive, hidden password prompt
 ```
 
 ### 4. Model Weights Setup
@@ -247,30 +265,35 @@ docker compose up --build
 
 ## 9. Testing Results
 
-Executed `pytest tests/ -v` inside `.venv` on Windows (Python 3.10.11, CPU):
-- **13 passed in 18.12s**, covering:
-  - Point-in-zone & bottom-center calculation (`test_zone_manager.py`)
-  - Density calculation & threshold tiers (`test_zone_manager.py`)
-  - Overcrowding persistence, cooldown & duplicate prevention (`test_alert_engine.py`)
-  - Pathway blockage timing & timer reset (`test_risk_engine.py`)
-  - Pose fall candidate cues vs upright posture (`test_risk_engine.py`)
-  - Optical flow movement spike & risk aggregation (`test_risk_engine.py`)
-  - SQLite incident lifecycle, persistence across restarts & response times (`test_database.py`)
-  - ReportLab PDF & CSV generation (`test_database.py`)
-  - Real `yolov8n.pt` + `yolov8n-pose.pt` MP4 video frame integration (`test_database.py`)
-  - Background `VideoProcessor` thread lifecycle & dashboard module imports (`test_app_startup.py`)
+Executed `pytest tests/ -q` inside `.venv` on Windows (Python 3.10.11, CPU) on 2026-12-09:
+- **36 passed** (21 pre-existing + 15 new in `tests/test_m_features.py`), covering:
+  - Point-in-zone (rectangle **and polygon**), bottom-center, density tiers & occupancy fallback
+  - Overcrowding/pathway/fall/surge persistence, cooldown & duplicate prevention
+  - Counter-flow & gate-bottleneck detection and alert emission
+  - SQLAlchemy persistence across restarts, `DATABASE_URL` resolution (SQLite + PostgreSQL URL forms), analytics summary
+  - Argon2id + legacy bcrypt verification, login lockout, refresh rotation/reuse detection, logout revocation, password change, settings validation
+  - Camera registry + verified-frame connection test, incident In Progress/Dismiss lifecycle
+  - CSRNet strict checkpoint load + finite inference, ReportLab PDF & CSV generation
+  - Real `yolov8n.pt` + `yolov8n-pose.pt` MP4 video frame integration and background worker lifecycle
+- Frontend: `npm run build` succeeds. Ruff (pyflakes/syntax scope in `ruff.toml`) clean.
+- Measured model results (CSRNet MAE 320.85 on 32 ShanghaiTech val images; pipeline
+  118–191 ms/frame CPU) are documented in `docs/model_evaluation.md` — event-level
+  precision/recall is NOT EVALUATED (no annotated ground-truth clips in-repo).
+- Full local verification: `.\scripts\verify_project.ps1 -BuildFrontend`.
 
 ---
 
 ## 10. MVP vs. 12-Week Specification & Known Limitations
 
-See [docs/implementation_status.md](docs/implementation_status.md) for the complete feature matrix.
+See [docs/implementation_tracker.md](docs/implementation_tracker.md) and [docs/final_completion_report.md](docs/final_completion_report.md) for the complete, evidence-based status.
 
-- **Single Stream per Session**: Designed for 1 active video stream at a time to stay within 8 GB RAM CPU limits (multi-camera grid deferred).
-- **Rectangular ROI Zones**: Uses normalized rectangular coordinates instead of interactive freehand polygons.
-- **Snapshots Only**: Captures incident JPEG snapshots (`outputs/snapshots/`); rolling MP4 clip saving is not implemented in this MVP.
-- **Local Session & JWT Auth**: Uses SQLite + `bcrypt` user accounts with HS256 JWT + RBAC in the FastAPI backend rather than external OAuth2/SSO providers.
-- **CPU Inference Speed**: On CPU-only laptops, `yolov8n` + `yolov8n-pose` runs around 3–10 FPS depending on resolution and frame interval; `<3s` alert latency is a design target, not a guarantee.
+- **Single AI Stream at a Time**: The camera registry supports many cameras, but one inference engine runs at a time to stay within 8 GB RAM CPU limits (simultaneous multi-stream inference needs GPU-class hardware).
+- **CSRNet Checkpoint Is Weak**: The bundled checkpoint measures MAE 320.85 people on 32 ShanghaiTech val images (near-constant predictions). CSRNet is load-verified and wired in, but disabled by default and labelled experimental until retrained on GPU and re-evaluated.
+- **PostgreSQL Live Verification Pending**: Models/migrations are PostgreSQL-portable and `DATABASE_URL` is fully wired, but no PostgreSQL server was available on the dev machine (`psql` absent) — live-PG verification is a tracked blocker, not a completed check. SQLite remains the verified local backend; existing records are preserved across migrations.
+- **Snapshots Only**: Captures incident JPEG snapshots (`outputs/snapshots/`); rolling MP4 clip saving is not implemented.
+- **Event Metrics Not Evaluated**: No time-annotated ground-truth clips exist in-repo, so fall/pathway/motion precision/recall are reported as NOT EVALUATED (module logic is unit-tested synthetically).
+- **CPU Inference Speed**: Measured 118 ms/frame (pose off) to 191 ms/frame (pose on) on the demo clip; alert latency additionally includes configured persistence windows, so `<3s` end-to-end is a target, not a guarantee.
+- **Track Entry/Exit Semantics**: Counts are ByteTrack appearance/disappearance events in-session; occlusion can inflate exits. IDs are anonymous and transient (no identification).
 
 ---
 

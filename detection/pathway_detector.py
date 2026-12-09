@@ -87,6 +87,7 @@ class PathwayDetector:
 
             results[zone.name] = {
                 "zone": zone.name,
+                "zone_type": zone.zone_type,
                 "status": status,
                 "occupant_count": occupants,
                 "overlap_ratio": round(min(1.0, total_overlap), 3),

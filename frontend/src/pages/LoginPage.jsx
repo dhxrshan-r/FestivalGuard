@@ -23,7 +23,7 @@ export default function LoginPage({ hasUsers, onAuthenticated }) {
     try {
       const endpoint = hasUsers ? '/auth/login' : '/auth/bootstrap-admin';
       const { data } = await api.post(endpoint, { username, password });
-      setToken(data.access_token);
+      setToken(data.access_token, data.refresh_token);
       onAuthenticated(data.user);
     } catch (err) {
       setError(err.response?.data?.detail || 'Authentication failed.');

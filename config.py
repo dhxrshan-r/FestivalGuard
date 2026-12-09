@@ -16,7 +16,7 @@ os.environ.setdefault("YOLO_CONFIG_DIR", str(BASE_DIR / "models" / ".ultralytics
 
 APP_NAME = "FestivalGuard AI"
 APP_SUBTITLE = "Intelligent Crowd Monitoring & Festival Safety System"
-APP_VERSION = "1.0.0-MVP"
+APP_VERSION = "1.1.0-MVP"
 EVENT_NAME_DEFAULT = os.getenv(
     "FESTIVALGUARD_EVENT_NAME", "FestivalGuard AI Demonstration Event"
 )
@@ -38,6 +38,11 @@ REPORTS_DIR = OUTPUTS_DIR / "reports"
 DB_PATH = Path(os.getenv("FESTIVALGUARD_DB_PATH", str(DATA_DIR / "festivalguard.db")))
 if not DB_PATH.is_absolute():
     DB_PATH = BASE_DIR / DB_PATH
+
+# Option B database decision: DATABASE_URL selects the backend
+# (sqlite:///... for local dev, postgresql+psycopg://... in production).
+# When unset, db.session resolves the SQLite DB_PATH above.
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip() or None
 
 for _directory in (
     DATA_DIR,
@@ -107,6 +112,10 @@ DEFAULT_ZONES: List[Dict[str, object]] = [
         "is_pathway": False,
         "enabled": True,
         "color": "#3B82F6",
+        "zone_type": "entry_gate",
+        # expected_direction_deg intentionally unset: counter-flow detection
+        # stays inactive until an operator configures the real flow direction
+        # for this camera view (0=East/right, 90=South/down, 180=West, 270=North).
     },
     {
         "name": "Main Walkway",
@@ -118,6 +127,7 @@ DEFAULT_ZONES: List[Dict[str, object]] = [
         "is_pathway": True,
         "enabled": True,
         "color": "#F59E0B",
+        "zone_type": "walkway",
     },
     {
         "name": "Stage Front",
@@ -129,6 +139,7 @@ DEFAULT_ZONES: List[Dict[str, object]] = [
         "is_pathway": False,
         "enabled": True,
         "color": "#8B5CF6",
+        "zone_type": "stage_front",
     },
     {
         "name": "Emergency Exit",
@@ -140,6 +151,7 @@ DEFAULT_ZONES: List[Dict[str, object]] = [
         "is_pathway": True,
         "enabled": True,
         "color": "#EF4444",
+        "zone_type": "emergency_route",
     },
 ]
 
@@ -173,6 +185,15 @@ DEFAULT_SETTINGS: Dict[str, object] = {
     "motion_sensitivity": 2.2,
     "motion_persistence_sec": 2.0,
     "motion_high_pixel_ratio_threshold": 0.18,
+    "counterflow_persistence_sec": 3.0,
+    "counterflow_min_intensity": 0.8,
+    "counterflow_angle_tolerance_deg": 60.0,
+    "bottleneck_duration_sec": 10.0,
+    "bottleneck_min_people": 8,
+    "enable_csrnet": False,
+    "enable_csrnet_overlay": False,
+    "csrnet_model": "csrnet_shanghaitech_best.pth",
+    "enable_csrnet_interval": 5,
     "alert_cooldown_sec": 10.0,
     "audible_alerts": False,
     "max_history_points": 300,
@@ -201,6 +222,9 @@ INCIDENT_TYPES = [
     "Possible Fall",
     "Sustained Lying Posture",
     "Sudden Crowd Movement",
+    "Counter-Flow Movement",
+    "Potential Gate Bottleneck",
+    "Potential Emergency Exit Blockage",
     "Camera Offline",
 ]
 
@@ -214,5 +238,8 @@ RECOMMENDED_ACTIONS: Dict[str, str] = {
     "Possible Fall": "Verify the suspected fall and dispatch medical or field personnel if necessary.",
     "Sustained Lying Posture": "Verify the suspected fall and dispatch medical or field personnel if necessary.",
     "Sudden Crowd Movement": "Verify the crowd movement, inspect nearby bottlenecks and coordinate with control-room personnel.",
+    "Counter-Flow Movement": "Verify movement against the zone's expected direction; deploy marshals to separate flows if confirmed.",
+    "Potential Gate Bottleneck": "Inspect the gate, open additional lanes and pause inflow if accumulation is confirmed.",
+    "Potential Emergency Exit Blockage": "Immediately verify the emergency route is clear and dispatch volunteers to remove the obstruction.",
     "Camera Offline": "Check camera power, network connection, or video feed integrity immediately.",
 }

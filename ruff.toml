@@ -1,0 +1,10 @@
+# Ruff is configured for correctness-level checks (pyflakes + syntax errors).
+# The legacy codebase carries extensive pre-existing style debt (full-rule
+# `ruff check` reports 800+ cosmetic findings, mostly in the frozen Streamlit
+# stack); enabling all rules now would churn frozen code without improving
+# correctness. Tighten incrementally per-module as legacy code is touched.
+target-version = "py310"
+
+[lint]
+select = ["F", "E9"]
+ignore = []

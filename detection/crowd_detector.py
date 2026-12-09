@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -26,12 +26,21 @@ class CrowdDetector:
         self._target_classes = [COCO_PERSON_CLASS_ID] + list(
             COCO_OBSTRUCTION_CLASSES.keys()
         )
+        # Anonymous, session-local tracking accounting (ByteTrack IDs).
+        self._seen_track_ids: set = set()
+        self._active_track_ids: set = set()
+        self.entry_count: int = 0
+        self.exit_count: int = 0
 
     def reset(self) -> None:
         self.peak_count = 0
         self.total_count_sum = 0
         self.frame_samples = 0
         self.count_history.clear()
+        self._seen_track_ids.clear()
+        self._active_track_ids.clear()
+        self.entry_count = 0
+        self.exit_count = 0
 
     def detect(
         self,
@@ -52,6 +61,10 @@ class CrowdDetector:
                 "avg_count": self.average_count,
                 "trend_label": "Stable",
                 "trend_slope": 0.0,
+                "unique_tracked_count": len(self._seen_track_ids),
+                "entry_count": self.entry_count,
+                "exit_count": self.exit_count,
+                "active_track_ids": sorted(self._active_track_ids),
             }
 
         results = None
@@ -122,6 +135,16 @@ class CrowdDetector:
         self.count_history.append(person_count)
         trend_label, trend_slope = compute_linear_trend(list(self.count_history))
 
+        current_ids = {
+            d["track_id"] for d in person_detections if d.get("track_id") is not None
+        }
+        if current_ids:
+            new_ids = current_ids - self._seen_track_ids
+            self.entry_count += len(new_ids)
+            self._seen_track_ids |= current_ids
+            self.exit_count += len(self._active_track_ids - current_ids)
+            self._active_track_ids = set(current_ids)
+
         return {
             "person_detections": person_detections,
             "object_detections": object_detections,
@@ -130,6 +153,10 @@ class CrowdDetector:
             "avg_count": self.average_count,
             "trend_label": trend_label,
             "trend_slope": trend_slope,
+            "unique_tracked_count": len(self._seen_track_ids),
+            "entry_count": self.entry_count,
+            "exit_count": self.exit_count,
+            "active_track_ids": sorted(self._active_track_ids),
         }
 
     @property

@@ -36,9 +36,16 @@ import psutil
 from api.schemas import (
     AssignIncidentRequest,
     BootstrapAdminRequest,
+    CameraPayload,
+    CameraUpdatePayload,
+    ChangePasswordRequest,
     CreateUserRequest,
+    DismissIncidentRequest,
+    IncidentStatusRequest,
     LoginRequest,
+    LogoutRequest,
     PlaybackOptionsRequest,
+    RefreshTokenRequest,
     ResolveIncidentRequest,
     SeekRequest,
     StartMonitoringRequest,
@@ -49,7 +56,9 @@ from api.security import (
     decode_access_token,
     get_current_user,
     get_jwt_expire_minutes,
+    get_refresh_expire_days,
     require_permission,
+    revoke_access_token_jti,
 )
 from config import (
     APP_NAME,
@@ -71,7 +80,11 @@ from utils.auth import (
     authenticate_user,
     hash_password,
     has_permission,
+    lockout_remaining_seconds,
+    record_failed_login,
+    record_successful_login,
     seed_users_from_env,
+    verify_password,
 )
 from utils.database import DatabaseManager
 from utils.report_generator import (
@@ -100,6 +113,127 @@ def _extract_ws_or_img_user(
         "role": role,
         "permissions": ROLE_PERMISSIONS.get(role, {}),
     }
+
+
+def _hash_refresh_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _issue_tokens(db_mgr: "DatabaseManager", username: str, role: str) -> Dict[str, Any]:
+    """Create access token + rotating refresh token (only its hash is stored)."""
+    import secrets as _secrets
+    from datetime import datetime as _dt, timedelta as _td
+
+    access_token = create_access_token(username, role)
+    raw_refresh = _secrets.token_urlsafe(48)
+    expires_at = (_dt.now() + _td(days=get_refresh_expire_days())).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    db_mgr.store_refresh_token(username, _hash_refresh_token(raw_refresh), expires_at)
+    return {
+        "access_token": access_token,
+        "refresh_token": raw_refresh,
+        "token_type": "bearer",
+        "expires_in_minutes": get_jwt_expire_minutes(),
+        "refresh_expires_in_days": get_refresh_expire_days(),
+        "user": {
+            "username": username,
+            "role": role,
+            "permissions": ROLE_PERMISSIONS.get(role, {}),
+        },
+    }
+
+
+def _mask_source_ref(source_ref: Optional[str]) -> Optional[str]:
+    """Mask credentials in a stored camera source URL for API responses."""
+    if not source_ref:
+        return source_ref
+    if "://" in source_ref and "@" in source_ref:
+        scheme, rest = source_ref.split("://", 1)
+        return f"{scheme}://***@{rest.split('@', 1)[1]}"
+    return source_ref
+
+
+def _camera_public(cam: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(cam)
+    out["source_ref_masked"] = _mask_source_ref(out.get("source_ref"))
+    out.pop("source_ref", None)
+    return out
+
+
+def _validate_settings_updates(updates: Dict[str, Any]) -> None:
+    """Reject unknown keys and out-of-range values (backend validation, M1)."""
+    allowed = set(DEFAULT_SETTINGS.keys())
+    unknown = sorted(set(updates.keys()) - allowed)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown setting(s): {unknown}. Allowed: {sorted(allowed)}",
+        )
+    numeric_ranges = {
+        "confidence_threshold": (0.05, 0.95),
+        "frame_interval": (1, 20),
+        "pose_interval": (1, 20),
+        "heatmap_alpha": (0.0, 1.0),
+        "density_low_max": (0.01, 20.0),
+        "density_moderate_max": (0.01, 20.0),
+        "density_high_max": (0.01, 20.0),
+        "overcrowding_persistence_sec": (0.0, 3600.0),
+        "pathway_occupancy_threshold": (1, 10000),
+        "pathway_overlap_threshold": (0.0, 1.0),
+        "pathway_blockage_duration_sec": (0.0, 3600.0),
+        "fall_persistence_sec": (0.0, 3600.0),
+        "fall_keypoint_conf": (0.0, 1.0),
+        "motion_sensitivity": (1.0, 20.0),
+        "motion_persistence_sec": (0.0, 3600.0),
+        "motion_high_pixel_ratio_threshold": (0.0, 1.0),
+        "alert_cooldown_sec": (1.0, 86400.0),
+        "max_history_points": (10, 100000),
+        "counterflow_persistence_sec": (0.0, 3600.0),
+        "counterflow_min_intensity": (0.0, 50.0),
+        "bottleneck_duration_sec": (0.0, 3600.0),
+        "bottleneck_min_people": (1, 100000),
+        "counterflow_angle_tolerance_deg": (10.0, 180.0),
+        "enable_csrnet_interval": (1, 1000),
+    }
+    for key, (lo, hi) in numeric_ranges.items():
+        if key in updates:
+            val = updates[key]
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise HTTPException(status_code=400, detail=f"{key} must be a number.")
+            if not (lo <= float(val) <= hi):
+                raise HTTPException(
+                    status_code=400, detail=f"{key} must be between {lo} and {hi}."
+                )
+    if "inference_size" in updates and int(updates["inference_size"]) not in (
+        320,
+        416,
+        640,
+        960,
+    ):
+        raise HTTPException(
+            status_code=400, detail="inference_size must be one of 320, 416, 640, 960."
+        )
+    bool_keys = {
+        "use_tracking", "enable_crowd", "enable_fall", "enable_pathway",
+        "enable_motion", "enable_heatmap", "enable_csrnet", "enable_csrnet_overlay", "audible_alerts",
+        "notifications_enabled", "notify_email_enabled", "notify_webhook_enabled",
+        "notify_twilio_sms_enabled", "notify_twilio_whatsapp_enabled",
+        "smtp_use_tls",
+    }
+    for key in bool_keys:
+        if key in updates and not isinstance(updates[key], bool):
+            raise HTTPException(status_code=400, detail=f"{key} must be a boolean.")
+    merged_probe = {**DEFAULT_SETTINGS, **updates}
+    if not (
+        float(merged_probe["density_low_max"])
+        < float(merged_probe["density_moderate_max"])
+        < float(merged_probe["density_high_max"])
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Density thresholds must satisfy low < moderate < high.",
+        )
 
 
 _TRANSCODE_LOCK = threading.Lock()
@@ -366,39 +500,117 @@ def create_app(
         db_mgr.insert_audit_log(
             req.username.strip(), "Admin", "BOOTSTRAP_ADMIN", req.username.strip()
         )
-        token = create_access_token(req.username.strip(), "Admin")
-        return {
-            "access_token": token,
-            "token_type": "bearer",
-            "expires_in_minutes": get_jwt_expire_minutes(),
-            "user": {
-                "username": req.username.strip(),
-                "role": "Admin",
-                "permissions": ROLE_PERMISSIONS["Admin"],
-            },
-        }
+        return _issue_tokens(db_mgr, req.username.strip(), "Admin")
 
     @app.post("/api/auth/login")
     def login(req: LoginRequest) -> Dict[str, Any]:
+        remaining = lockout_remaining_seconds(db_mgr, req.username)
+        if remaining > 0:
+            db_mgr.insert_audit_log(
+                req.username.strip(), "Unknown", "LOGIN_LOCKED_OUT", req.username.strip(),
+                f"retry_after_sec={remaining}",
+            )
+            raise HTTPException(
+                status_code=423,
+                detail=f"Account temporarily locked due to failed logins. Retry after {remaining}s.",
+                headers={"Retry-After": str(remaining)},
+            )
         user = authenticate_user(db_mgr, req.username, req.password)
         if not user:
+            record_failed_login(db_mgr, req.username)
+            db_mgr.insert_audit_log(
+                req.username.strip(), "Unknown", "LOGIN_FAILED", req.username.strip()
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password",
             )
-        role = user["role"]
-        token = create_access_token(user["username"], role)
-        db_mgr.insert_audit_log(user["username"], role, "LOGIN", user["username"])
-        return {
-            "access_token": token,
-            "token_type": "bearer",
-            "expires_in_minutes": get_jwt_expire_minutes(),
-            "user": {
-                "username": user["username"],
-                "role": role,
-                "permissions": ROLE_PERMISSIONS.get(role, {}),
-            },
-        }
+        record_successful_login(db_mgr, user["username"])
+        tokens = _issue_tokens(db_mgr, user["username"], user["role"])
+        db_mgr.insert_audit_log(user["username"], user["role"], "LOGIN", user["username"])
+        return tokens
+
+    @app.post("/api/auth/refresh")
+    def refresh_tokens(req: RefreshTokenRequest) -> Dict[str, Any]:
+        token_hash = _hash_refresh_token(req.refresh_token)
+        row = db_mgr.find_refresh_token(token_hash)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token."
+            )
+        if row.get("revoked_at"):
+            # Reuse of a rotated/revoked token: treat as possible theft.
+            db_mgr.revoke_all_refresh_tokens(str(row["username"]))
+            db_mgr.insert_audit_log(
+                str(row["username"]), "Unknown", "REFRESH_REUSE_DETECTED", str(row["username"])
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token already used. Please sign in again.",
+            )
+        expires = row.get("expires_at") or ""
+        try:
+            exp_dt = datetime.strptime(expires, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            exp_dt = None
+        if exp_dt is None or exp_dt < datetime.now():
+            db_mgr.revoke_refresh_token(token_hash)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expired."
+            )
+        account = db_mgr.get_user(str(row["username"]))
+        if account is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Account no longer exists."
+            )
+        tokens = _issue_tokens(db_mgr, account["username"], account["role"])
+        db_mgr.revoke_refresh_token(
+            token_hash, replaced_by_hash=_hash_refresh_token(tokens["refresh_token"])
+        )
+        db_mgr.insert_audit_log(
+            account["username"], account["role"], "TOKEN_REFRESH", account["username"]
+        )
+        return tokens
+
+    @app.post("/api/auth/logout")
+    def logout(
+        req: LogoutRequest,
+        user: Dict[str, Any] = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        if user.get("jti"):
+            revoke_access_token_jti(str(user["jti"]))
+        if req.refresh_token:
+            db_mgr.revoke_refresh_token(_hash_refresh_token(req.refresh_token))
+        db_mgr.insert_audit_log(user["username"], user["role"], "LOGOUT", user["username"])
+        return {"logged_out": True}
+
+    @app.post("/api/auth/change-password")
+    def change_password(
+        req: ChangePasswordRequest,
+        user: Dict[str, Any] = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        account = db_mgr.get_user(user["username"])
+        if account is None or not verify_password(
+            req.current_password, account["password_hash"]
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect."
+            )
+        if req.new_password == user["username"] or len(req.new_password) < 8:
+            raise HTTPException(
+                status_code=400,
+                detail="New password must be >= 8 characters and differ from username.",
+            )
+        db_mgr.update_user_security(
+            user["username"], password_hash=hash_password(req.new_password)
+        )
+        db_mgr.revoke_all_refresh_tokens(user["username"])
+        if user.get("jti"):
+            revoke_access_token_jti(str(user["jti"]))
+        db_mgr.insert_audit_log(
+            user["username"], user["role"], "PASSWORD_CHANGE", user["username"]
+        )
+        return {"password_changed": True, "detail": "Sign in again with the new password."}
 
     @app.get("/api/auth/me")
     def get_me(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
@@ -445,7 +657,7 @@ def create_app(
     @app.get("/api/audit-logs")
     def get_audit_logs(
         limit: int = Query(default=100, ge=1, le=500),
-        _user: Dict[str, Any] = Depends(require_permission("view_all_incidents")),
+        _user: Dict[str, Any] = Depends(require_permission("view_audit_logs")),
     ) -> List[Dict[str, Any]]:
         return db_mgr.get_audit_logs(limit=limit)
 
@@ -462,6 +674,7 @@ def create_app(
         sys_mem = psutil.virtual_memory()
         return {
             "database_healthy": db_mgr.is_healthy(),
+            "database_dialect": db_mgr.dialect,
             "database_file": str(db_mgr.db_path.name),
             "models": m_health,
             "stream": {
@@ -708,6 +921,341 @@ def create_app(
                 pass
 
     # ------------------------------------------------------------------
+    # Camera registry (M3)
+    # ------------------------------------------------------------------
+    def _resolve_camera_source(
+        source_type: str, source_ref: Optional[str]
+    ) -> Tuple[Any, str, bool]:
+        if source_type == "Sample Video":
+            name = Path(source_ref or "").name
+            candidate = (SAMPLE_VIDEOS_DIR / name).resolve()
+            if candidate.parent != SAMPLE_VIDEOS_DIR.resolve() or not candidate.exists():
+                raise HTTPException(status_code=400, detail=f"Sample video not found: {name}")
+            return str(candidate), candidate.name, False
+        if source_type == "Local Webcam":
+            try:
+                idx = int(source_ref) if source_ref not in (None, "") else 0
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Webcam source_ref must be an index.")
+            return idx, f"Webcam #{idx}", True
+        if source_type == "RTSP / IP Camera URL":
+            url = (source_ref or "").strip()
+            scheme = url.split("://", 1)[0].lower() if "://" in url else ""
+            if scheme not in ("rtsp", "rtmp", "http", "https"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="RTSP/IP source must be an rtsp/rtmp/http(s) URL.",
+                )
+            return url, _mask_source_ref(url) or "RTSP Stream", True
+        if source_type == "Uploaded Video":
+            rel = (source_ref or "").strip()
+            candidate = Path(rel)
+            if not candidate.is_absolute():
+                candidate = BASE_DIR / candidate
+            if not candidate.exists() or candidate.suffix.lower() not in SUPPORTED_VIDEO_EXTENSIONS:
+                raise HTTPException(status_code=400, detail="Uploaded video file not found.")
+            return str(candidate), candidate.name, False
+        raise HTTPException(status_code=400, detail=f"Unsupported camera source_type: {source_type}")
+
+    def _probe_camera_source(source: Any) -> Tuple[bool, str, float]:
+        started = time.monotonic()
+        result: Dict[str, Any] = {"ok": False, "detail": "no frame", "fps": 0.0}
+
+        def _run() -> None:
+            cap = cv2.VideoCapture(source)
+            try:
+                if not cap.isOpened():
+                    result["detail"] = "Could not open source"
+                    return
+                result["fps"] = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+                ok, frame = cap.read()
+                result["ok"] = bool(ok and frame is not None and frame.size > 0)
+                result["detail"] = "Frame read OK" if result["ok"] else "No readable frame"
+            except Exception as exc:  # noqa: BLE001
+                result["detail"] = f"Probe error: {exc}"
+            finally:
+                cap.release()
+
+        worker = threading.Thread(target=_run, daemon=True)
+        worker.start()
+        worker.join(timeout=6.0)
+        latency_ms = round((time.monotonic() - started) * 1000.0, 1)
+        if worker.is_alive():
+            return False, "Connection timed out after 6s", latency_ms
+        return bool(result["ok"]), str(result["detail"]), latency_ms
+
+    @app.get("/api/cameras")
+    def list_cameras(
+        _user: Dict[str, Any] = Depends(require_permission("view_cameras")),
+    ) -> List[Dict[str, Any]]:
+        return [_camera_public(c) for c in db_mgr.list_cameras()]
+
+    @app.post("/api/cameras", status_code=status.HTTP_201_CREATED)
+    def create_camera(
+        req: CameraPayload,
+        user: Dict[str, Any] = Depends(require_permission("manage_cameras")),
+    ) -> Dict[str, Any]:
+        # Validate the source resolves (does not mark the camera Online).
+        _resolve_camera_source(req.source_type, req.source_ref)
+        try:
+            cam = db_mgr.create_camera(
+                {
+                    "name": req.name.strip(),
+                    "source_type": req.source_type,
+                    "source_ref": req.source_ref,
+                    "enabled": req.enabled,
+                    "status": "Offline",
+                }
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=409, detail=f"Could not create camera: {exc}")
+        db_mgr.insert_audit_log(user["username"], user["role"], "CREATE_CAMERA", cam["name"])
+        return _camera_public(cam)
+
+    @app.get("/api/cameras/{camera_id}")
+    def get_camera(
+        camera_id: str,
+        _user: Dict[str, Any] = Depends(require_permission("view_cameras")),
+    ) -> Dict[str, Any]:
+        cam = db_mgr.get_camera(camera_id)
+        if cam is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        return _camera_public(cam)
+
+    @app.put("/api/cameras/{camera_id}")
+    def update_camera(
+        camera_id: str,
+        req: CameraUpdatePayload,
+        user: Dict[str, Any] = Depends(require_permission("manage_cameras")),
+    ) -> Dict[str, Any]:
+        existing = db_mgr.get_camera(camera_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        updates = {k: v for k, v in req.model_dump().items() if v is not None}
+        if "source_type" in updates or "source_ref" in updates:
+            _resolve_camera_source(
+                updates.get("source_type", existing["source_type"]),
+                updates.get("source_ref", existing.get("source_ref")),
+            )
+            updates["status"] = "Offline"  # source changed: must re-verify before Online
+        updated = db_mgr.update_camera(camera_id, updates)
+        db_mgr.insert_audit_log(user["username"], user["role"], "UPDATE_CAMERA", camera_id)
+        return _camera_public(updated or existing)
+
+    @app.delete("/api/cameras/{camera_id}")
+    def delete_camera(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("manage_cameras")),
+    ) -> Dict[str, Any]:
+        if not db_mgr.delete_camera(camera_id):
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        db_mgr.insert_audit_log(user["username"], user["role"], "DELETE_CAMERA", camera_id)
+        return {"deleted": camera_id}
+
+    @app.post("/api/cameras/{camera_id}/test-connection")
+    def test_camera_connection(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("view_cameras")),
+    ) -> Dict[str, Any]:
+        cam = db_mgr.get_camera(camera_id)
+        if cam is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        if not cam.get("enabled"):
+            db_mgr.record_camera_health(camera_id, "Offline", detail="Camera disabled")
+            return {"camera_id": camera_id, "online": False, "detail": "Camera disabled"}
+        source, _label, _is_live = _resolve_camera_source(
+            cam["source_type"], cam.get("source_ref")
+        )
+        ok, detail, latency_ms = _probe_camera_source(source)
+        status_str = "Online" if ok else "Offline"
+        db_mgr.record_camera_health(camera_id, status_str, latency_ms=latency_ms, detail=detail)
+        db_mgr.insert_audit_log(
+            user["username"], user["role"], "TEST_CAMERA_CONNECTION", cam["name"],
+            f"online={ok} latency_ms={latency_ms}",
+        )
+        return {
+            "camera_id": camera_id,
+            "online": ok,
+            "status": status_str,
+            "detail": detail,
+            "latency_ms": latency_ms,
+        }
+
+    @app.get("/api/cameras/{camera_id}/health")
+    def get_camera_health(
+        camera_id: str,
+        limit: int = Query(default=50, ge=1, le=500),
+        _user: Dict[str, Any] = Depends(require_permission("view_cameras")),
+    ) -> List[Dict[str, Any]]:
+        if db_mgr.get_camera(camera_id) is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        return db_mgr.get_camera_health(camera_id, limit=limit)
+
+    @app.post("/api/cameras/{camera_id}/start-monitoring")
+    def start_camera_monitoring(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("monitor_video")),
+    ) -> Dict[str, Any]:
+        cam = db_mgr.get_camera(camera_id)
+        if cam is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        if not cam.get("enabled"):
+            raise HTTPException(status_code=400, detail="Camera is disabled.")
+        source, label, is_live = _resolve_camera_source(
+            cam["source_type"], cam.get("source_ref")
+        )
+        ok, msg = proc.start(source, label, is_live=is_live)
+        if not ok:
+            db_mgr.record_camera_health(camera_id, "Offline", detail=msg)
+            raise HTTPException(status_code=400, detail=msg)
+        db_mgr.record_camera_health(camera_id, "Online", detail="Monitoring started")
+        db_mgr.insert_audit_log(user["username"], user["role"], "START_CAMERA_MONITORING", cam["name"])
+        return {"started": True, "message": msg, "source_label": label, "camera_id": camera_id}
+
+    @app.post("/api/cameras/{camera_id}/stop-monitoring")
+    def stop_camera_monitoring(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("monitor_video")),
+    ) -> Dict[str, Any]:
+        cam = db_mgr.get_camera(camera_id)
+        if cam is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        proc.stop()
+        db_mgr.record_camera_health(camera_id, "Offline", detail="Monitoring stopped")
+        db_mgr.insert_audit_log(user["username"], user["role"], "STOP_CAMERA_MONITORING", cam["name"])
+        return {"stopped": True, "camera_id": camera_id}
+
+    # ------------------------------------------------------------------
+    # Analytics, datasets & model registry (M7, disk/DB-backed, no fabrication)
+    # ------------------------------------------------------------------
+    @app.get("/api/analytics/summary")
+    def analytics_summary(
+        date_from: Optional[str] = Query(default=None),
+        date_to: Optional[str] = Query(default=None),
+        camera_name: Optional[str] = Query(default=None),
+        zone_name: Optional[str] = Query(default=None),
+        incident_type: Optional[str] = Query(default=None),
+        severity: Optional[str] = Query(default=None),
+        status_filter: Optional[str] = Query(default=None, alias="status"),
+        _user: Dict[str, Any] = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        return db_mgr.get_analytics_summary(
+            date_from=date_from,
+            date_to=date_to,
+            camera_name=camera_name,
+            zone_name=zone_name,
+            incident_type=incident_type,
+            severity=severity,
+            status=status_filter,
+        )
+
+    @app.get("/api/analytics/events")
+    def analytics_events(
+        limit: int = Query(default=100, ge=1, le=1000),
+        event_type: Optional[str] = Query(default=None),
+        zone_name: Optional[str] = Query(default=None),
+        camera_name: Optional[str] = Query(default=None),
+        _user: Dict[str, Any] = Depends(get_current_user),
+    ) -> List[Dict[str, Any]]:
+        return db_mgr.get_detection_events(
+            limit=limit, event_type=event_type, zone_name=zone_name, camera_name=camera_name
+        )
+
+    @app.get("/api/datasets")
+    def list_datasets(
+        _user: Dict[str, Any] = Depends(get_current_user),
+    ) -> List[Dict[str, Any]]:
+        datasets_dir = BASE_DIR / "datasets"
+        out: List[Dict[str, Any]] = []
+        if not datasets_dir.exists():
+            return out
+        img_ext = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+        vid_ext = set(SUPPORTED_VIDEO_EXTENSIONS) | {".webm"}
+        ann_ext = {".mat", ".json", ".txt", ".xml", ".csv"}
+        for ds_dir in sorted(p for p in datasets_dir.iterdir() if p.is_dir()):
+            files = [p for p in ds_dir.rglob("*") if p.is_file()]
+            images = [p for p in files if p.suffix.lower() in img_ext]
+            videos = [p for p in files if p.suffix.lower() in vid_ext]
+            annotations = [p for p in files if p.suffix.lower() in ann_ext]
+            has_train = any(p.parent.name == "train" for p in images)
+            has_val = any(p.parent.name == "val" for p in images)
+            total_bytes = sum(p.stat().st_size for p in files)
+            out.append(
+                {
+                    "name": ds_dir.name,
+                    "path": f"datasets/{ds_dir.name}",
+                    "image_count": len(images),
+                    "video_count": len(videos),
+                    "annotation_count": len(annotations),
+                    "has_train_split": has_train,
+                    "has_val_split": has_val,
+                    "size_mb": round(total_bytes / (1024 * 1024), 2),
+                    "task": "dense crowd counting (ShanghaiTech jpg/mat pairs)"
+                    if annotations and any(p.suffix.lower() == ".mat" for p in annotations)
+                    else "unknown",
+                }
+            )
+        sample_count = len(
+            [p for p in SAMPLE_VIDEOS_DIR.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_VIDEO_EXTENSIONS]
+        ) if SAMPLE_VIDEOS_DIR.exists() else 0
+        out.append(
+            {
+                "name": "sample_videos",
+                "path": "sample_videos",
+                "image_count": 0,
+                "video_count": sample_count,
+                "annotation_count": 0,
+                "has_train_split": False,
+                "has_val_split": False,
+                "size_mb": None,
+                "task": "demonstration / evaluation clips (expected labels not used for inference)",
+            }
+        )
+        return out
+
+    @app.get("/api/models")
+    def list_models(
+        _user: Dict[str, Any] = Depends(get_current_user),
+    ) -> List[Dict[str, Any]]:
+        health = mm.get_health_summary()
+        loaded_names = {
+            health.get("detection_model", {}).get("model_name"): bool(
+                health.get("detection_model", {}).get("loaded")
+            ),
+            health.get("pose_model", {}).get("model_name"): bool(
+                health.get("pose_model", {}).get("loaded")
+            ),
+        }
+        task_map = {
+            "yolov8n.pt": "person detection (+ ByteTrack)",
+            "yolov8n-pose.pt": "human pose estimation (fall/lying cues)",
+            "csrnet_shanghaitech_best.pth": "dense crowd density-map estimation (experimental until evaluated)",
+            "csrnet_festival_smoke.pth": "dense crowd density-map estimation (smoke-test weights)",
+        }
+        out: List[Dict[str, Any]] = []
+        models_dir = BASE_DIR / "models"
+        if models_dir.exists():
+            for p in sorted(models_dir.iterdir()):
+                if p.is_file() and p.suffix.lower() in (".pt", ".pth", ".onnx"):
+                    out.append(
+                        {
+                            "name": p.name,
+                            "path": f"models/{p.name}",
+                            "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+                            "task": task_map.get(p.name, "unknown"),
+                            "loaded": loaded_names.get(p.name, False),
+                            "device": health.get("device"),
+                        }
+                    )
+        csrnet_status = getattr(proc, "csrnet_status", None)
+        if csrnet_status is not None:
+            for item in out:
+                if item["name"] == csrnet_status.get("model_name"):
+                    item["loaded"] = bool(csrnet_status.get("loaded"))
+                    item["load_error"] = csrnet_status.get("error")
+        return out
+
+    # ------------------------------------------------------------------
     # Zones, Settings & Notifications
     # ------------------------------------------------------------------
     @app.get("/api/zones")
@@ -719,11 +1267,35 @@ def create_app(
         zones: List[ZonePayload],
         user: Dict[str, Any] = Depends(require_permission("configure_settings")),
     ) -> List[Dict[str, Any]]:
+        allowed_zone_types = {
+            "entry_gate", "exit_gate", "walkway", "stage_front",
+            "emergency_route", "restricted", "general",
+        }
         cleaned = []
         for z in zones:
             item = z.model_dump()
+            if item.get("zone_type", "general") not in allowed_zone_types:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid zone_type '{item.get('zone_type')}'. "
+                    f"Allowed: {sorted(allowed_zone_types)}",
+                )
+            poly = item.get("polygon")
+            if poly is not None:
+                if len(poly) < 3:
+                    raise HTTPException(
+                        status_code=400, detail="Polygon zone needs at least 3 points."
+                    )
+                for pt in poly:
+                    if len(pt) != 2 or not all(0.0 <= float(c) <= 1.0 for c in pt):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Polygon points must be [x,y] within 0..1.",
+                        )
             if item["area_sqm"] is not None and item["area_sqm"] <= 0:
                 item["area_sqm"] = None
+            if item.get("zone_type") in ("walkway", "emergency_route"):
+                item["is_pathway"] = True
             cleaned.append(item)
         db_mgr.save_zones(cleaned)
         proc.update_configuration(db_mgr.load_all_settings(), cleaned)
@@ -745,6 +1317,7 @@ def create_app(
         updates: Dict[str, Any],
         user: Dict[str, Any] = Depends(require_permission("configure_settings")),
     ) -> Dict[str, Any]:
+        _validate_settings_updates(updates)
         current = db_mgr.load_all_settings()
         current.update(updates)
         db_mgr.save_all_settings(current)
@@ -844,6 +1417,51 @@ def create_app(
             raise HTTPException(status_code=404, detail="Incident not found.")
         db_mgr.insert_audit_log(
             user["username"], user["role"], "RESOLVE_INCIDENT", incident_id, req.resolution_notes
+        )
+        return db_mgr.get_incident(incident_id) or {}
+
+    @app.post("/api/incidents/{incident_id}/status")
+    def set_incident_status(
+        incident_id: str,
+        req: IncidentStatusRequest,
+        user: Dict[str, Any] = Depends(require_permission("acknowledge_incident")),
+    ) -> Dict[str, Any]:
+        allowed = {"Acknowledged", "Assigned", "In Progress", "Resolved", "Closed", "Dismissed"}
+        if req.status not in allowed:
+            raise HTTPException(
+                status_code=400, detail=f"Unsupported status '{req.status}'. Allowed: {sorted(allowed)}"
+            )
+        if req.status in ("Assigned", "Closed") and not has_permission(
+            user["role"], "assign_incident"
+        ):
+            raise HTTPException(status_code=403, detail="Role cannot assign/close incidents.")
+        if req.status == "Dismissed" and not has_permission(user["role"], "assign_incident"):
+            raise HTTPException(
+                status_code=403, detail="Only operators/admins can dismiss false positives."
+            )
+        if req.status == "Assigned" and not (req.assigned_to or "").strip():
+            raise HTTPException(status_code=400, detail="assigned_to is required for Assigned.")
+        ok = db_mgr.set_incident_status(
+            incident_id, req.status, assigned_to=req.assigned_to, notes=req.notes
+        )
+        if not ok:
+            raise HTTPException(status_code=404, detail="Incident not found.")
+        db_mgr.insert_audit_log(
+            user["username"], user["role"], "INCIDENT_STATUS", incident_id,
+            f"status={req.status}",
+        )
+        return db_mgr.get_incident(incident_id) or {}
+
+    @app.post("/api/incidents/{incident_id}/dismiss")
+    def dismiss_incident(
+        incident_id: str,
+        req: DismissIncidentRequest,
+        user: Dict[str, Any] = Depends(require_permission("assign_incident")),
+    ) -> Dict[str, Any]:
+        if not db_mgr.dismiss_incident(incident_id, req.reason):
+            raise HTTPException(status_code=404, detail="Incident not found.")
+        db_mgr.insert_audit_log(
+            user["username"], user["role"], "DISMISS_INCIDENT", incident_id, req.reason[:200]
         )
         return db_mgr.get_incident(incident_id) or {}
 

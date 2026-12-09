@@ -6,23 +6,58 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
-from typing import Any, Callable, Dict, Optional
+import uuid
+from typing import Any, Callable, Dict, Optional, Set
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from utils.auth import ROLE_PERMISSIONS, has_permission
 
+logger = logging.getLogger(__name__)
+
 _FALLBACK_JWT_SECRET = secrets.token_urlsafe(32)
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# Process-local access-token revocation (logout / password change).
+# Refresh tokens are revoked durably in the database; access tokens are
+# short-lived, so in-memory jti revocation is sufficient for local deployment
+# and is documented as a limitation for multi-process production deploys.
+_REVOKED_JTIS: Set[str] = set()
+_PLACEHOLDER_SECRETS = {"change-me", "change-me-to-a-long-random-secret", "secret"}
+
+
+def revoke_access_token_jti(jti: str) -> None:
+    if jti:
+        _REVOKED_JTIS.add(jti)
+
+
+def is_access_token_revoked(jti: Optional[str]) -> bool:
+    return bool(jti and jti in _REVOKED_JTIS)
 
 
 def _get_jwt_secret() -> str:
     env_secret = os.getenv("FESTIVALGUARD_JWT_SECRET", "").strip()
-    return env_secret if env_secret else _FALLBACK_JWT_SECRET
+    if env_secret and env_secret.lower() not in _PLACEHOLDER_SECRETS:
+        return env_secret
+    if env_secret:
+        logger.warning(
+            "FESTIVALGUARD_JWT_SECRET is a placeholder value; ignoring it. "
+            "Set a long random secret in production."
+        )
+    return _FALLBACK_JWT_SECRET
+
+
+def get_refresh_expire_days() -> int:
+    raw = os.getenv("FESTIVALGUARD_REFRESH_EXPIRE_DAYS", "7").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 7
 
 
 def get_jwt_expire_minutes() -> int:
@@ -56,6 +91,7 @@ def create_access_token(
         "role": role,
         "iat": now,
         "exp": now + int(exp_mins) * 60,
+        "jti": uuid.uuid4().hex,
     }
     header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -83,6 +119,8 @@ def decode_access_token(token: str) -> Dict[str, Any]:
         payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
         if int(payload.get("exp", 0)) < int(time.time()):
             raise ValueError("Token expired")
+        if is_access_token_revoked(payload.get("jti")):
+            raise ValueError("Token revoked")
         if not payload.get("sub") or not payload.get("role"):
             raise ValueError("Missing subject or role")
         return payload
@@ -111,6 +149,7 @@ def get_current_user(
         "role": role,
         "permissions": ROLE_PERMISSIONS.get(role, {}),
         "exp": claims["exp"],
+        "jti": claims.get("jti"),
     }
 
 
