@@ -1,8 +1,19 @@
-"""Hugging Face Spaces (Gradio SDK) entry point serving the FastAPI + React Control Room."""
+"""Hugging Face Spaces (Gradio / ZeroGPU SDK) entry point serving FastAPI + React."""
 
 from __future__ import annotations
 
 import os
+
+try:
+    import spaces  # Must be imported before torch on Hugging Face ZeroGPU Spaces
+
+    @spaces.GPU
+    def _zero_gpu_worker() -> str:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+except ImportError:
+    pass
 
 import uvicorn
 
