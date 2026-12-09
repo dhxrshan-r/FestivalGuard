@@ -72,6 +72,29 @@ api.interceptors.response.use(
   }
 );
 
+// FastAPI `detail` is a string for handled errors but an ARRAY of validation
+// objects ({type, loc, msg, input, ctx}) for 422s. Rendering that directly
+// crashes React ("Objects are not valid as a React child") -> blank page.
+// Always normalize to a plain string before putting it in state.
+export function apiErrorMessage(err, fallback = 'Request failed.') {
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    return detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        const msg = item?.msg || 'Invalid value';
+        const loc = Array.isArray(item?.loc) ? item.loc.filter((p) => p !== 'body').join('.') : '';
+        return loc ? `${loc}: ${msg}` : String(msg);
+      })
+      .join('; ');
+  }
+  if (detail && typeof detail === 'object' && typeof detail.msg === 'string') {
+    return detail.msg;
+  }
+  return fallback;
+}
+
 export function buildWsUrl(path) {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const token = encodeURIComponent(getToken() || '');

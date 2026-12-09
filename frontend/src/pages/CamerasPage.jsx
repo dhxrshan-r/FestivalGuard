@@ -17,7 +17,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 
 const SOURCE_TYPES = ['Sample Video', 'Local Webcam', 'RTSP / IP Camera URL', 'Uploaded Video'];
 
@@ -47,7 +47,7 @@ export default function CamerasPage({ user }) {
         setForm((f) => (f.source_ref ? f : { ...f, source_ref: smp[0] }));
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load cameras.');
+      setError(apiErrorMessage(err, 'Failed to load cameras.'));
     }
   };
 
@@ -62,7 +62,7 @@ export default function CamerasPage({ user }) {
       await load();
       return out;
     } catch (err) {
-      setError(err.response?.data?.detail || 'Operation failed.');
+      setError(apiErrorMessage(err, 'Operation failed.'));
       return null;
     }
   };

@@ -40,7 +40,7 @@ function PolygonPicker({ activeIdx, onPick }) {
 function polygonToLatLngs(polygon) {
   return (polygon || []).map(([x, y]) => [(1 - Number(y)) * 100, Number(x) * 100]);
 }
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 import StatusChip from '../components/StatusChip';
 import { RISK_COLORS } from '../theme';
 
@@ -117,7 +117,7 @@ export default function VenueMapPage({ user, telemetrySnap }) {
       setZones(data);
       setStatusMsg('Zones saved and applied to live AI inference.');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to save zones.');
+      setError(apiErrorMessage(err, 'Failed to save zones.'));
     }
   };
 

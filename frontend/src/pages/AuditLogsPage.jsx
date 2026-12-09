@@ -11,7 +11,7 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 
 export default function AuditLogsPage() {
   const [logs, setLogs] = useState([]);
@@ -23,7 +23,7 @@ export default function AuditLogsPage() {
       const { data } = await api.get('/audit-logs?limit=200');
       setLogs(data || []);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load audit logs.');
+      setError(apiErrorMessage(err, 'Failed to load audit logs.'));
     }
   };
 

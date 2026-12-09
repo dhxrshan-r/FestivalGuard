@@ -38,10 +38,12 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY --chown=1000:1000 api/ ./api/
 COPY --chown=1000:1000 core/ ./core/
+COPY --chown=1000:1000 db/ ./db/
 COPY --chown=1000:1000 detection/ ./detection/
 COPY --chown=1000:1000 utils/ ./utils/
 COPY --chown=1000:1000 dashboard/ ./dashboard/
-COPY --chown=1000:1000 config.py app.py ./
+COPY --chown=1000:1000 migrations/ ./migrations/
+COPY --chown=1000:1000 alembic.ini config.py app.py ./
 COPY --chown=1000:1000 sample_videos/ ./sample_videos/
 COPY --chown=1000:1000 models/ ./models/
 COPY --chown=1000:1000 --from=frontend-builder /app/frontend/dist ./frontend/dist

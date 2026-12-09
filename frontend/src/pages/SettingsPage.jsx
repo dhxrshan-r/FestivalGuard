@@ -18,7 +18,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 
 export default function SettingsPage({ user }) {
   const canEdit = Boolean(user?.permissions?.configure_settings);
@@ -67,7 +67,7 @@ export default function SettingsPage({ user }) {
       setReadiness(data.notification_readiness);
       setMsg('Settings saved to the configured database.');
     } catch (e) {
-      setErr(e.response?.data?.detail || 'Failed to save settings.');
+      setErr(apiErrorMessage(e, 'Failed to save settings.'));
     }
   };
 
@@ -81,7 +81,7 @@ export default function SettingsPage({ user }) {
       setMsg(`Test notification run finished (${count} channel attempts).`);
       await loadAll();
     } catch (e) {
-      setErr(e.response?.data?.detail || 'Failed to send test notifications.');
+      setErr(apiErrorMessage(e, 'Failed to send test notifications.'));
     }
   };
 
@@ -95,7 +95,7 @@ export default function SettingsPage({ user }) {
       setMsg('User created.');
       await loadAll();
     } catch (ex) {
-      setErr(ex.response?.data?.detail || 'Failed to create user.');
+      setErr(apiErrorMessage(ex, 'Failed to create user.'));
     }
   };
 

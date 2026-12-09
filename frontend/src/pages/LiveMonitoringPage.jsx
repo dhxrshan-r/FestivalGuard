@@ -27,7 +27,7 @@ import ReplayIcon from '@mui/icons-material/Replay';
 import RepeatIcon from '@mui/icons-material/Repeat';
 import StopIcon from '@mui/icons-material/Stop';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
-import { api, buildStreamUrl } from '../api/client';
+import { api, buildStreamUrl, apiErrorMessage } from '../api/client';
 import StatusChip from '../components/StatusChip';
 import { RISK_COLORS } from '../theme';
 
@@ -112,7 +112,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       setStreamNonce((n) => n + 1);
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to start monitoring.');
+      setError(apiErrorMessage(err, 'Failed to start monitoring.'));
     }
   };
 
@@ -150,7 +150,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       }
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Playback action failed.');
+      setError(apiErrorMessage(err, 'Playback action failed.'));
     }
   };
 
@@ -161,7 +161,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       setStreamNonce((n) => n + 1);
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Replay failed.');
+      setError(apiErrorMessage(err, 'Replay failed.'));
     }
   };
 
@@ -172,7 +172,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       setStreamNonce((n) => n + 1);
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Seek failed.');
+      setError(apiErrorMessage(err, 'Seek failed.'));
     }
   };
 
@@ -181,7 +181,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       await api.post('/monitoring/playback', { loop: !playback.loop_playback });
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not update loop setting.');
+      setError(apiErrorMessage(err, 'Could not update loop setting.'));
     }
   };
 
@@ -190,7 +190,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       await api.post('/monitoring/playback', { speed: Number(speed) });
       onRefreshStatus?.();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Could not update playback speed.');
+      setError(apiErrorMessage(err, 'Could not update playback speed.'));
     }
   };
   const tel = telemetrySnap?.telemetry || {};

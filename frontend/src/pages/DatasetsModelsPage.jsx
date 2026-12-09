@@ -13,7 +13,7 @@ import {
   Tabs,
   Typography,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, apiErrorMessage } from '../api/client';
 
 export default function DatasetsModelsPage({ initialTab = 0 }) {
   const [tab, setTab] = useState(initialTab);
@@ -33,7 +33,7 @@ export default function DatasetsModelsPage({ initialTab = 0 }) {
       setDatasets(ds || []);
       setModels(md || []);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to load registry data.');
+      setError(apiErrorMessage(err, 'Failed to load registry data.'));
     }
   };
 

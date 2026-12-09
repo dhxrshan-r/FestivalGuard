@@ -8,7 +8,7 @@ import {
   Typography,
 } from '@mui/material';
 import ShieldIcon from '@mui/icons-material/Shield';
-import { api, setToken } from '../api/client';
+import { api, setToken, apiErrorMessage } from '../api/client';
 
 export default function LoginPage({ hasUsers, onAuthenticated }) {
   const [username, setUsername] = useState(hasUsers ? '' : 'admin');
@@ -26,7 +26,7 @@ export default function LoginPage({ hasUsers, onAuthenticated }) {
       setToken(data.access_token, data.refresh_token);
       onAuthenticated(data.user);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Authentication failed.');
+      setError(apiErrorMessage(err, 'Authentication failed.'));
     } finally {
       setLoading(false);
     }
