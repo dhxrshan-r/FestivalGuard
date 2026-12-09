@@ -1,3 +1,12 @@
+---
+title: FestivalGuard AI
+emoji: 🛡️
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
 # FestivalGuard AI — AI-Powered Festival Safety Monitor
 
 **Intelligent Crowd Monitoring & Festival Safety System**
@@ -215,11 +224,11 @@ This repository also keeps the standalone Streamlit + Plotly UI sharing the same
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-### 7. Docker & Render Deployment
+### 7. Free Cloud & Docker Deployment (Hugging Face Spaces / Docker)
+Deploy **for free with no credit card required (16 GB RAM, 2 vCPU)** on Hugging Face Spaces using the Docker SDK (`app_port: 7860` in this `README.md` header) or run locally via Docker Compose:
 ```powershell
 docker compose up --build
 ```
-Or deploy to Render via [render.yaml](render.yaml) (Docker runtime, `/healthz` probe, and `/app/data` persistent disk).
 
 ---
 

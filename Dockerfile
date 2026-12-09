@@ -6,12 +6,16 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python FastAPI + YOLOv8 + OpenCV runtime
+# Stage 2: Python FastAPI + YOLOv8 + OpenCV runtime (Hugging Face Spaces & Docker compatible)
 FROM python:3.10-slim AS runtime
+
+RUN useradd -m -u 1000 user
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=8000 \
+    HOME=/home/user \
+    PATH=/home/user/.local/bin:$PATH \
+    PORT=7860 \
     YOLO_CONFIG_DIR=/app/models/.ultralytics
 
 WORKDIR /app
@@ -32,21 +36,24 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY api/ ./api/
-COPY core/ ./core/
-COPY detection/ ./detection/
-COPY utils/ ./utils/
-COPY dashboard/ ./dashboard/
-COPY config.py app.py ./
-COPY sample_videos/ ./sample_videos/
-COPY models/ ./models/
-COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+COPY --chown=1000:1000 api/ ./api/
+COPY --chown=1000:1000 core/ ./core/
+COPY --chown=1000:1000 detection/ ./detection/
+COPY --chown=1000:1000 utils/ ./utils/
+COPY --chown=1000:1000 dashboard/ ./dashboard/
+COPY --chown=1000:1000 config.py app.py ./
+COPY --chown=1000:1000 sample_videos/ ./sample_videos/
+COPY --chown=1000:1000 models/ ./models/
+COPY --chown=1000:1000 --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-RUN mkdir -p data models outputs/snapshots outputs/clips outputs/reports outputs/video_cache
+RUN mkdir -p data models outputs/snapshots outputs/clips outputs/reports outputs/video_cache \
+    && chown -R 1000:1000 /app
 
-EXPOSE 8000
+USER 1000
+
+EXPOSE 7860
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD sh -c 'curl -fsS "http://127.0.0.1:${PORT:-8000}/healthz" || exit 1'
+    CMD sh -c 'curl -fsS "http://127.0.0.1:${PORT:-7860}/healthz" || exit 1'
 
-CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-7860}"]
