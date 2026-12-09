@@ -19,12 +19,10 @@ import uvicorn
 
 from api.main import app
 
-
 def _gpu_decorator(fn):  # type: ignore[no-untyped-def]
     if spaces is not None:
         return spaces.GPU(fn)
     return fn
-
 
 @_gpu_decorator
 def _zero_gpu_analyze(image_bgr):  # type: ignore[no-untyped-def]
@@ -74,6 +72,10 @@ except ImportError:
 
 
 if __name__ == "__main__":
-    # Hugging Face Spaces routes traffic to app_port (7860); avoid GRADIO_SERVER_PORT (7861)
-    port = int(os.getenv("PORT", "7860"))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    # Always bind to HF Spaces app_port (7860); ZeroGPU/Gradio internal proxy uses 7861
+    print(
+        f"Starting Uvicorn on 0.0.0.0:7860 (env PORT={os.getenv('PORT')}, "
+        f"GRADIO_SERVER_PORT={os.getenv('GRADIO_SERVER_PORT')})",
+        flush=True,
+    )
+    uvicorn.run(app, host="0.0.0.0", port=7860)
