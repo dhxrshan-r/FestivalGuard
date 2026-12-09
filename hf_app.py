@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 try:
-    import spaces  # Must be imported before torch on Hugging Face ZeroGPU Spaces
+    import spaces  # type: ignore[import-not-found]  # Must be imported before torch on ZeroGPU Spaces
 
     @spaces.GPU
     def _zero_gpu_worker() -> str:
