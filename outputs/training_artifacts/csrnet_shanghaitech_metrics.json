@@ -1,0 +1,37 @@
+{
+  "dataset": "ShanghaiTech (festival_crowd)",
+  "train_images": 400,
+  "val_images": 316,
+  "device": "cpu",
+  "epochs": 4,
+  "best_val_mae": 208.79,
+  "best_val_rmse": 310.98,
+  "checkpoint": "c:\\Users\\Dharshan\\Desktop\\AI Powered Festival Safety Monitor\\models\\csrnet_shanghaitech_best.pth",
+  "total_seconds": 721.5,
+  "history": [
+    {
+      "epoch": 1,
+      "train_mse": 478.0277,
+      "val_mae": 421.4,
+      "val_rmse": 449.29
+    },
+    {
+      "epoch": 2,
+      "train_mse": 375.3008,
+      "val_mae": 256.94,
+      "val_rmse": 330.15
+    },
+    {
+      "epoch": 3,
+      "train_mse": 407.3717,
+      "val_mae": 208.79,
+      "val_rmse": 310.98
+    },
+    {
+      "epoch": 4,
+      "train_mse": 385.8756,
+      "val_mae": 263.04,
+      "val_rmse": 324.79
+    }
+  ]
+}

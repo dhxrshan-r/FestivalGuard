@@ -71,3 +71,7 @@ Thumbs.db
 
 # React / Node dependencies (frontend/dist is tracked for Hugging Face Gradio Spaces)
 frontend/node_modules/
+
+# Local training/validation datasets (too large for Git / HF Space push)
+datasets/
+*.mat

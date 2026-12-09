@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+os.environ.setdefault("GRADIO_SSR_MODE", "false")
+
 try:
     import spaces  # type: ignore[import-not-found]  # Must be imported before torch on ZeroGPU Spaces
 
@@ -72,5 +74,6 @@ except ImportError:
 
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", os.getenv("GRADIO_SERVER_PORT", "7860")))
+    # Hugging Face Spaces routes traffic to app_port (7860); avoid GRADIO_SERVER_PORT (7861)
+    port = int(os.getenv("PORT", "7860"))
     uvicorn.run(app, host="0.0.0.0", port=port)
