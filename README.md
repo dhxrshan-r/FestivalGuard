@@ -3,7 +3,10 @@ title: FestivalGuard AI
 emoji: 🛡️
 colorFrom: blue
 colorTo: indigo
-sdk: docker
+sdk: gradio
+sdk_version: 5.23.0
+python_version: "3.10"
+app_file: hf_app.py
 app_port: 7860
 ---
 
@@ -225,7 +228,7 @@ This repository also keeps the standalone Streamlit + Plotly UI sharing the same
 ```
 
 ### 7. Free Cloud & Docker Deployment (Hugging Face Spaces / Docker)
-Deploy **for free with no credit card required (16 GB RAM, 2 vCPU)** on Hugging Face Spaces using the Docker SDK (`app_port: 7860` in this `README.md` header) or run locally via Docker Compose:
+Deploy **for free with no credit card required (16 GB RAM, 2 vCPU)** on Hugging Face Spaces using the Gradio SDK (`hf_app.py` + `packages.txt` + prebuilt `frontend/dist/` configured in this `README.md` header) or run locally via Docker Compose:
 ```powershell
 docker compose up --build
 ```
