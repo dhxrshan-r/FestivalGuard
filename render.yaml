@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: festivalguard-ai
+    runtime: docker
+    plan: standard
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    disk:
+      name: festivalguard-data
+      mountPath: /app/data
+      sizeGB: 2
+    envVars:
+      - key: FESTIVALGUARD_DB_PATH
+        value: /app/data/festivalguard.db
+      - key: FESTIVALGUARD_OUTPUTS_DIR
+        value: /app/data/outputs
+      - key: FESTIVALGUARD_EVENT_NAME
+        value: Annual Music & Cultural Festival 2026
+      - key: FESTIVALGUARD_JWT_SECRET
+        generateValue: true
+      - key: FESTIVALGUARD_JWT_EXPIRE_MINUTES
+        value: "60"
+      - key: FESTIVALGUARD_CORS_ORIGINS
+        value: ""
+      - key: FESTIVALGUARD_ADMIN_USER
+        value: admin
+      - key: FESTIVALGUARD_ADMIN_PASSWORD
+        sync: false
+      - key: FESTIVALGUARD_OPERATOR_USER
+        value: operator
+      - key: FESTIVALGUARD_OPERATOR_PASSWORD
+        sync: false
+      - key: FESTIVALGUARD_VOLUNTEER_USER
+        value: volunteer
+      - key: FESTIVALGUARD_VOLUNTEER_PASSWORD
+        sync: false

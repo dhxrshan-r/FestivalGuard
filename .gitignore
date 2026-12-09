@@ -1,0 +1,74 @@
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python cache & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment secrets
+.env
+.env.local
+.env.*.local
+
+# Model weights
+*.pt
+*.pth
+*.onnx
+*.engine
+models/*.pt
+models/*.onnx
+models/.ultralytics/
+!models/.gitkeep
+
+# Video files & large media
+*.mp4
+*.avi
+*.mov
+*.mkv
+sample_videos/*
+!sample_videos/.gitkeep
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Runtime SQLite databases
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite
+data/*.sqlite3
+!data/.gitkeep
+
+# Generated reports, snapshots, and clips
+outputs/snapshots/*
+outputs/clips/*
+outputs/reports/*
+outputs/video_cache/*
+!outputs/snapshots/.gitkeep
+!outputs/clips/.gitkeep
+!outputs/reports/.gitkeep
+!outputs/video_cache/.gitkeep
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# React / Node frontend
+frontend/node_modules/
+frontend/dist/

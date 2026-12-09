@@ -1,0 +1,18 @@
+services:
+  festivalguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: festivalguard-ai
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      PORT: "8000"
+      FESTIVALGUARD_DB_PATH: /app/data/festivalguard.db
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+      - ./models:/app/models
+    restart: unless-stopped
