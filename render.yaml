@@ -1,19 +1,18 @@
+# Ephemeral Render Free-tier demo blueprint ($0/month, 512 MB RAM, 0.1 CPU).
+# Note: Free services spin down after 15 min idle and do not support persistent disks,
+# so SQLite data and snapshots reset on restart/redeploy.
 services:
   - type: web
     name: festivalguard-ai
     runtime: docker
-    plan: standard
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
-    disk:
-      name: festivalguard-data
-      mountPath: /app/data
-      sizeGB: 2
     envVars:
       - key: FESTIVALGUARD_DB_PATH
         value: /app/data/festivalguard.db
       - key: FESTIVALGUARD_OUTPUTS_DIR
-        value: /app/data/outputs
+        value: /app/outputs
       - key: FESTIVALGUARD_EVENT_NAME
         value: Annual Music & Cultural Festival 2026
       - key: FESTIVALGUARD_JWT_SECRET
