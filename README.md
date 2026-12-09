@@ -1,15 +1,3 @@
----
-title: FestivalGuard AI
-emoji: 🛡️
-colorFrom: blue
-colorTo: indigo
-sdk: gradio
-sdk_version: 5.23.0
-python_version: "3.10"
-app_file: hf_app.py
-app_port: 7860
----
-
 # FestivalGuard AI — AI-Powered Festival Safety Monitor
 
 **Intelligent Crowd Monitoring & Festival Safety System**
