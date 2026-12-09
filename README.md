@@ -8,7 +8,7 @@
 
 ## 1. Project Overview
 
-**FestivalGuard AI** is a local-first computer vision safety monitoring application that processes recorded video, sample clips, local webcams, or RTSP streams in real time on standard CPU laptops (8 GB RAM) with automatic CUDA GPU acceleration when available. It combines pretrained Ultralytics YOLOv8 models and OpenCV optical flow analysis inside a dark control-room Streamlit dashboard backed by SQLite and ReportLab PDF reporting.
+**FestivalGuard AI** is a local-first and cloud-deployable computer vision safety monitoring application that processes recorded video, sample clips, local webcams, or RTSP streams in real time on standard CPU laptops (8 GB RAM) with automatic CUDA GPU acceleration when available. It combines pretrained Ultralytics YOLOv8 models and OpenCV optical flow analysis inside a **React + Material UI** control-room web application backed by a **FastAPI** API/WebSocket/MJPEG server, **SQLite** persistence, multi-channel alert notifications, and **ReportLab** PDF reporting (plus a legacy standalone Streamlit UI in `app.py`).
 
 ---
 
@@ -45,8 +45,11 @@ flowchart LR
     M --> R
     R --> A[AlertEngine: Persistence, 10s Cooldown, Snapshots]
     A --> DB[(SQLite: incidents, metrics, settings, users)]
-    DB --> UI[Streamlit Control-Room Dashboard]
-    H --> UI
+    DB --> API[FastAPI Backend: REST, WebSocket Telemetry, MJPEG & H.264 Stream]
+    H --> API
+    API --> UI[React + MUI + Chart.js + Leaflet Control-Room Web App]
+    DB --> ST["Legacy Standalone UI: Streamlit + Plotly (app.py)"]
+    H --> ST
     DB --> PDF[ReportLab PDF & CSV Reports]
 ```
 
@@ -72,19 +75,21 @@ flowchart LR
   - Accumulates actual person detection coordinates into a decaying grid with Gaussian blur and `COLORMAP_JET` overlay.
 - **Centralized Alert Engine & Incident Management (`core/alert_engine.py`, `utils/database.py`)**:
   - Enforces persistence checks, ~10-second cooldowns, duplicate suppression, snapshot capture, and full SQLite workflow (`Open -> Acknowledged -> Assigned -> Resolved`) with response-time calculations.
-- **Professional Dashboard & Reports (`dashboard/`, `utils/report_generator.py`)**:
-  - 7-page dark-theme Streamlit control room (`Overview`, `Live Monitoring`, `Incident Management`, `Analytics & Reports`, `Camera & Zone Settings`, `System Health`, `About Project`) plus ReportLab PDF and CSV downloads.
+- **Professional Control-Room Web App & Reports (`frontend/`, `api/`, `utils/report_generator.py`)**:
+  - **Primary Web Stack:** 7-page React + Material UI control room (`Overview`, `Live Monitoring`, `Venue Map & Zones`, `Incident Management`, `Analytics & Reports`, `Settings & Admin`, `System Health`) with JWT + RBAC authentication, live MJPEG + browser-transcoded H.264/WebM source playback, WebSocket telemetry, Leaflet venue zone mapping, Chart.js analytics, and ReportLab PDF / CSV downloads.
+  - **Legacy Standalone Stack (`app.py`, `dashboard/`):** This system also includes the original 7-page dark-theme Streamlit + Plotly control-room dashboard (`Overview`, `Live Monitoring`, `Incident Management`, `Analytics & Reports`, `Camera & Zone Settings`, `System Health`, `About Project`) sharing the exact same `core/`, `detection/`, and `utils/` engine.
 
 ---
 
 ## 5. Technology Stack
 
-- **Language:** Python 3.10 / 3.11
-- **Dashboard & Charts:** Streamlit, Plotly
-- **Computer Vision & AI:** Ultralytics (`YOLOv8n`, `YOLOv8n-Pose`), PyTorch, OpenCV, `lap` (ByteTrack)
+- **Backend & API:** Python 3.10 / 3.11, FastAPI, Uvicorn, WebSockets, Pydantic, HTTP Range Video Streaming
+- **Frontend Dashboard & Charts:** React 18, Vite, Material UI (`@mui/material`), Chart.js (`react-chartjs-2`), Leaflet (`react-leaflet`), Axios
+- **Computer Vision & AI:** Ultralytics (`YOLOv8n`, `YOLOv8n-Pose`), PyTorch, OpenCV, `lap` (ByteTrack), `ffmpeg` (H.264 browser transcoding)
 - **Data & Storage:** NumPy, Pandas, SQLite
-- **Reporting & Auth:** ReportLab, `bcrypt`, `python-dotenv`, `psutil`
-- **Testing:** `pytest`
+- **Reporting, Auth & Ops:** ReportLab, HS256 JWT + RBAC, `bcrypt`, `python-dotenv`, `psutil`
+- **Deployment & Testing:** Docker (multi-stage build), Docker Compose, Render Blueprint (`render.yaml`), `pytest`
+- **Legacy Standalone Dashboard Stack (Also Included):** Streamlit, Plotly (`app.py`, `dashboard/`, `.streamlit/config.toml`) sharing the same AI detection and SQLite backend
 
 ---
 
@@ -92,16 +97,30 @@ flowchart LR
 
 ```text
 AI Powered Festival Safety Monitor/
-├── app.py
-├── config.py
-├── requirements.txt
-├── README.md
-├── .gitignore
-├── .env.example
-├── .streamlit/config.toml
+├── api/
+│   ├── main.py
+│   ├── schemas.py
+│   └── security.py
+├── frontend/
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js
+│   └── src/
+│       ├── api/client.js
+│       ├── components/StatusChip.jsx
+│       └── pages/
+│           ├── AnalyticsPage.jsx
+│           ├── IncidentsPage.jsx
+│           ├── LiveMonitoringPage.jsx
+│           ├── LoginPage.jsx
+│           ├── OverviewPage.jsx
+│           ├── SettingsPage.jsx
+│           ├── SystemHealthPage.jsx
+│           └── VenueMapPage.jsx
 ├── core/
 │   ├── alert_engine.py
 │   ├── model_manager.py
+│   ├── notifier.py
 │   ├── risk_engine.py
 │   └── zone_manager.py
 ├── detection/
@@ -111,7 +130,12 @@ AI Powered Festival Safety Monitor/
 │   ├── motion_detector.py
 │   ├── pathway_detector.py
 │   └── video_processor.py
-├── dashboard/
+├── utils/
+│   ├── auth.py
+│   ├── database.py
+│   ├── helpers.py
+│   └── report_generator.py
+├── dashboard/                  # Legacy standalone Streamlit + Plotly dashboard
 │   ├── analytics.py
 │   ├── incidents.py
 │   ├── live_monitoring.py
@@ -119,14 +143,22 @@ AI Powered Festival Safety Monitor/
 │   ├── settings.py
 │   ├── styles.py
 │   └── system_health.py
-├── utils/
-│   ├── auth.py
-│   ├── database.py
-│   ├── helpers.py
-│   └── report_generator.py
+├── app.py                      # Legacy Streamlit entry point
+├── .streamlit/config.toml      # Legacy Streamlit theme & upload settings
+├── config.py
+├── requirements.txt
+├── Dockerfile
+├── docker-compose.yml
+├── render.yaml
+├── README.md
+├── .gitignore
+├── .env.example
 ├── tests/
 │   ├── test_alert_engine.py
+│   ├── test_api.py
+│   ├── test_app_startup.py
 │   ├── test_database.py
+│   ├── test_notifier.py
 │   ├── test_risk_engine.py
 │   └── test_zone_manager.py
 ├── docs/
@@ -136,7 +168,7 @@ AI Powered Festival Safety Monitor/
 ├── models/
 ├── sample_videos/
 ├── data/
-└── outputs/{snapshots,clips,reports}/
+└── outputs/{snapshots,clips,reports,video_cache}/
 ```
 
 ---
@@ -163,22 +195,41 @@ Copy-Item .env.example .env
 ### 4. Model Weights Setup
 Pretrained `yolov8n.pt` and `yolov8n-pose.pt` weights download automatically on first use when internet access is available and are stored in `models/`. To run offline, place `yolov8n.pt` and `yolov8n-pose.pt` manually inside the `models/` folder.
 
-> **Licensing Note:** Ultralytics YOLOv8 is licensed under AGPL-3.0 (or commercial Ultralytics license). OpenCV, PyTorch, Streamlit, ReportLab, Plotly, NumPy, and Pandas carry their respective open-source licenses.
+> **Licensing Note:** Ultralytics YOLOv8 is licensed under AGPL-3.0 (or commercial Ultralytics license). FastAPI, React, Material UI, Chart.js, Leaflet, OpenCV, PyTorch, ReportLab, NumPy, Pandas, and Streamlit carry their respective open-source licenses.
 
-### 5. Run the Application
+### 5. Build Frontend & Run the Production Web App (FastAPI + React)
+```powershell
+cd frontend
+npm install
+npm run build
+cd ..
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+Open `http://127.0.0.1:8000` (FastAPI serves the built React app from `frontend/dist/`).
+
+For local development with Vite hot reload (`http://localhost:5173`), run the FastAPI backend on port `8000` (matching `frontend/vite.config.js`) and `npm run dev` inside `frontend/`.
+
+### 6. Run Legacy Standalone Streamlit Dashboard (Optional)
+This repository also keeps the standalone Streamlit + Plotly UI sharing the same AI pipeline and SQLite database:
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
+
+### 7. Docker & Render Deployment
+```powershell
+docker compose up --build
+```
+Or deploy to Render via [render.yaml](render.yaml) (Docker runtime, `/healthz` probe, and `/app/data` persistent disk).
 
 ---
 
 ## 8. User Guide (Quick Start)
 
-1. Launch the app and sign in (or click **Continue in Demo View** / create an initial Admin if no users exist).
-2. Go to **Live Monitoring**, pick **Sample Video** or upload an `.mp4`/`.avi`/`.mov`/`.mkv` video, and click **▶ Start Monitoring**.
+1. Launch the app and sign in with your seeded credentials (`admin` / `operator` / `volunteer` from `.env`, or create an initial Admin if no users exist).
+2. Go to **Live Monitoring**, pick **Sample Video**, upload an `.mp4`/`.avi`/`.mov`/`.mkv` video, or choose **Local Webcam** / **RTSP**, and click **Start** (switch between **AI Annotated Stream** and **Original Video Player** anytime).
 3. Toggle **Occupancy Heatmap**, **Pose Fall**, **Pathway Block**, or **Optical Flow** in real time.
-4. Review generated alerts in **Incident Management** to **Acknowledge**, **Assign**, and **Mark Resolved** with notes.
-5. Open **Analytics & Reports** to inspect recorded charts and download the PDF safety report or CSV exports.
+4. Review generated alerts in **Incident Management** to **Acknowledge**, **Assign**, and **Resolve** with notes, or inspect zones on **Venue Map & Zones**.
+5. Open **Analytics & Reports** to inspect recorded Chart.js charts and download the PDF safety report or CSV exports.
 
 ---
 
@@ -206,7 +257,7 @@ See [docs/implementation_status.md](docs/implementation_status.md) for the compl
 - **Single Stream per Session**: Designed for 1 active video stream at a time to stay within 8 GB RAM CPU limits (multi-camera grid deferred).
 - **Rectangular ROI Zones**: Uses normalized rectangular coordinates instead of interactive freehand polygons.
 - **Snapshots Only**: Captures incident JPEG snapshots (`outputs/snapshots/`); rolling MP4 clip saving is not implemented in this MVP.
-- **Local Session Auth**: Uses SQLite + `bcrypt` session authentication rather than production JWT/OAuth2.
+- **Local Session & JWT Auth**: Uses SQLite + `bcrypt` user accounts with HS256 JWT + RBAC in the FastAPI backend rather than external OAuth2/SSO providers.
 - **CPU Inference Speed**: On CPU-only laptops, `yolov8n` + `yolov8n-pose` runs around 3–10 FPS depending on resolution and frame interval; `<3s` alert latency is a design target, not a guarantee.
 
 ---
