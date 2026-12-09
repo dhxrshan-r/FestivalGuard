@@ -6,6 +6,10 @@ import os
 
 try:
     import spaces  # type: ignore[import-not-found]  # Must be imported before torch on ZeroGPU Spaces
+
+    # Background FastAPI worker threads lack ZeroGPU request context, so keep them on CPU
+    # while the /gradio endpoint below uses @spaces.GPU directly.
+    os.environ.setdefault("FESTIVALGUARD_DEVICE", "cpu")
 except ImportError:
     spaces = None
 
@@ -21,20 +25,38 @@ def _gpu_decorator(fn):  # type: ignore[no-untyped-def]
 
 
 @_gpu_decorator
-def _zero_gpu_worker() -> str:
+def _zero_gpu_analyze(image_bgr):  # type: ignore[no-untyped-def]
+    """Run YOLOv8n detection on ZeroGPU when invoked from /gradio."""
     import torch
 
-    return f"Active device: {'CUDA (' + torch.cuda.get_device_name(0) + ')' if torch.cuda.is_available() else 'CPU'}"
+    if image_bgr is None:
+        return None, "Upload a frame to run ZeroGPU inference."
+    from ultralytics import YOLO
+    from config import MODELS_DIR, YOLO_DETECTION_MODEL
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model_path = MODELS_DIR / YOLO_DETECTION_MODEL
+    model = YOLO(str(model_path) if model_path.exists() else YOLO_DETECTION_MODEL)
+    res = model.predict(source=image_bgr, conf=0.35, imgsz=640, device=device, verbose=False)[0]
+    annotated = res.plot()
+    people = sum(1 for c in res.boxes.cls.tolist() if int(c) == 0) if res.boxes is not None else 0
+    return annotated, f"Device: {device.upper()} | Detected people: {people}"
 
 
 try:
     import gradio as gr  # type: ignore[import-not-found]
 
-    with gr.Blocks(title="FestivalGuard AI GPU Check") as _gpu_blocks:
-        gr.Markdown("### FestivalGuard AI — ZeroGPU Health Worker")
-        _check_btn = gr.Button("Check Device")
-        _device_out = gr.Textbox(label="Device")
-        _check_btn.click(fn=_zero_gpu_worker, outputs=_device_out)
+    with gr.Blocks(title="FestivalGuard AI — ZeroGPU") as _gpu_blocks:
+        gr.Markdown(
+            "### FestivalGuard AI — ZeroGPU Frame Inspector\n"
+            "For the full **React Control Room** (live video, zones, incidents, PDF reports), open `/`."
+        )
+        with gr.Row():
+            _img_in = gr.Image(type="numpy", label="Input Frame")
+            _img_out = gr.Image(type="numpy", label="YOLOv8n Annotated Output")
+        _status_out = gr.Textbox(label="ZeroGPU Inference Summary")
+        _run_btn = gr.Button("Analyze Frame on ZeroGPU", variant="primary")
+        _run_btn.click(fn=_zero_gpu_analyze, inputs=_img_in, outputs=[_img_out, _status_out])
 
     # Keep React SPA catch-all route last so /gradio remains reachable
     _spa_routes = [

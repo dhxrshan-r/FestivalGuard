@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -15,7 +16,10 @@ logger = logging.getLogger(__name__)
 
 
 def detect_inference_device() -> str:
-    """Automatically select CUDA GPU when available, otherwise CPU."""
+    """Select inference device, honoring FESTIVALGUARD_DEVICE or CUDA availability."""
+    forced = os.getenv("FESTIVALGUARD_DEVICE", "").strip().lower()
+    if forced in ("cpu", "cuda"):
+        return forced
     try:
         if torch.cuda.is_available():
             return "cuda"
