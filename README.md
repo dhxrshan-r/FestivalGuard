@@ -15,6 +15,8 @@ app_port: 7860
 **Intelligent Crowd Monitoring & Festival Safety System**
 
 > Experimental AI safety-monitoring MVP built for the **Shortfundly AI Engineer Technical Assessment** by **Dharshan R.**
+>
+> **Live Hugging Face Space:** [huggingface.co/spaces/dharshxn/festivalguard-ai](https://huggingface.co/spaces/dharshxn/festivalguard-ai) · **Direct App URL:** [dharshxn-festivalguard-ai.hf.space](https://dharshxn-festivalguard-ai.hf.space)
 
 ---
 
@@ -233,11 +235,11 @@ cd frontend
 npm install
 npm run build
 cd ..
-.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --reload --host 127.0.0.1 --port 8080
 ```
-Open `http://127.0.0.1:8000` (FastAPI serves the built React app from `frontend/dist/`).
+Open `http://127.0.0.1:8080`FastAPI serves the built React app from `frontend/dist/`).
 
-For local development with Vite hot reload (`http://localhost:5173`), run the FastAPI backend on port `8000` (matching `frontend/vite.config.js`) and `npm run dev` inside `frontend/`.
+For local development with Vite hot reload (`http://localhost:5173`), run the FastAPI backend on port `8080`(matching `frontend/vite.config.js`) and `npm run dev` inside `frontend/`.
 
 ### 6. Run Legacy Standalone Streamlit Dashboard (Optional)
 This repository also keeps the standalone Streamlit + Plotly UI sharing the same AI pipeline and SQLite database:
@@ -246,7 +248,10 @@ This repository also keeps the standalone Streamlit + Plotly UI sharing the same
 ```
 
 ### 7. Free Cloud & Docker Deployment (Hugging Face Spaces / Docker)
-Deploy **for free with no credit card required (16 GB RAM, 2 vCPU)** on Hugging Face Spaces using the Gradio SDK (`hf_app.py` + `packages.txt` + prebuilt `frontend/dist/` configured in this `README.md` header) or run locally via Docker Compose:
+- **Live Hugging Face Space:** [huggingface.co/spaces/dharshxn/festivalguard-ai](https://huggingface.co/spaces/dharshxn/festivalguard-ai)
+- **Direct App URL:** [dharshxn-festivalguard-ai.hf.space](https://dharshxn-festivalguard-ai.hf.space) (`Gradio` / `ZeroGPU` SDK via `hf_app.py` + `packages.txt` + prebuilt `frontend/dist/`, `app_port: 7860`)
+
+Or run locally via Docker Compose:
 ```powershell
 docker compose up --build
 ```
@@ -280,6 +285,24 @@ Executed `pytest tests/ -q` inside `.venv` on Windows (Python 3.10.11, CPU) on 2
   118–191 ms/frame CPU) are documented in `docs/model_evaluation.md` — event-level
   precision/recall is NOT EVALUATED (no annotated ground-truth clips in-repo).
 - Full local verification: `.\scripts\verify_project.ps1 -BuildFrontend`.
+
+### 9b. Model Validation & Evaluation Snapshot (`notebooks/FestivalGuard_Model_Building_and_Evaluation.ipynb`)
+
+Observed metrics recorded from executed cells in [FestivalGuard_Model_Building_and_Evaluation.ipynb](notebooks/FestivalGuard_Model_Building_and_Evaluation.ipynb) and [docs/model_evaluation.md](docs/model_evaluation.md) (CPU, Windows, Python 3.10.11):
+
+| Component / Evaluation | Dataset / Scope | Validation / Evaluation Metrics | Notes |
+|---|---|---|---|
+| **YOLOv8 Fine-Tuning (`Cell 3`)** | `datasets/festival_crowd/labels/` | **NOT EVALUATED** (`RUN_YOLO_TRAINING=False`) | No bounding-box `.txt` labels present; live app uses pretrained `yolov8n.pt` |
+| **CSRNet Synthetic Smoke (`Cell 4`)** | 12 synthetic dot scenes (`8` train / `4` val, `3` epochs) | Ep 1: `MAE 23.16 / RMSE 25.06` · **Ep 2: `MAE 13.87 / RMSE 16.81`** · Ep 3: `MAE 28.49 / RMSE 30.03` | Saved `models/csrnet_festival_smoke.pth` |
+| **CSRNet ShanghaiTech (`Cell 5`)** | Capped CPU run (`64` train / `32` val `.jpg + .mat`, `2` epochs) | Ep 1: `Train MSE 760.09 \| Val MAE 361.64 \| Val RMSE 550.00` · **Ep 2: `Train MSE 726.06 \| Val MAE 357.65 \| Val RMSE 546.04`** | Saved `models/csrnet_shanghaitech_best.pth` |
+| **CSRNet Eval (`scripts/evaluate_models.py`)** | `32` ShanghaiTech `val` images (`mean GT = 528.06`) | `MAE = 320.85` · `RMSE = 492.41` · `Bias = -238.19` · `185.2 ms/frame` | Near-constant predictions (`~270–330`); disabled by default (`enable_csrnet=false`) |
+| **Fall Posture Cues (`Cell 6`)** | `20` synthetic keypoint templates (`10` upright / `10` fallen) | `Precision = 1.000` · `Recall = 1.000` · `F1 = 1.000` · `False Alarms/Hr = 0.0` | Synthetic template check only; real-world fall metrics **NOT EVALUATED** (no GT) |
+| **Optical Flow Features (`Cell 7`)** | `19` sampled frames (`demo_festival_clip.mp4`) | `mean_mag = 3.050 (max 5.595)` · `divergence = 0.033 (max 0.436)` · `motion_entropy = 0.314 (max 0.983)` · `counter_flow_score = 0.043 (max 0.822)` | Summary statistics (`df_flow.describe()`) |
+| **CSRNet CPU Latency (`Cell 8`)** | `10` runs (`1x3x256x384`, PyTorch CPU) | `149.00 ms` avg (`6.7 FPS`) | ONNX export skipped (`onnx` not installed in `.venv`) |
+| **E2E Pipeline Latency (`Cell 9`)** | `10` sampled frames (`demo_festival_clip.mp4`, `imgsz=416`, CPU) | `307.1 ms/frame` (`3.26 FPS`, all modules active) · `Peak Visible People = 3` | Compare `117.8 ms/frame` (`8.49 FPS`) with pose disabled in `evaluation_20261209_185434.json` |
+
+#### CSRNet Density Map Validation Snapshot (`Cell 4` Output)
+![CSRNet Ground Truth vs Predicted Density Map](docs/csrnet_density_snapshot.png)
 
 ---
 
