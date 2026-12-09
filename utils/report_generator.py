@@ -129,12 +129,19 @@ def generate_safety_report_pdf(
         leading=13,
         textColor=colors.HexColor("#1E293B"),
     )
-    small_style = ParagraphStyle(
-        "FGSmall",
+    cell_style = ParagraphStyle(
+        "FGCell",
         parent=styles["Normal"],
-        fontSize=8.2,
+        fontSize=8.5,
         leading=11,
-        textColor=colors.HexColor("#475569"),
+        textColor=colors.HexColor("#1E293B"),
+        wordWrap="CJK",
+    )
+    cell_bold_style = ParagraphStyle(
+        "FGCellBold",
+        parent=cell_style,
+        fontName="Helvetica-Bold",
+        textColor=colors.white,
     )
 
     elements: List[Any] = []
@@ -169,15 +176,27 @@ def generate_safety_report_pdf(
     avg_ack_str = f"{avg_ack:.1f}s" if avg_ack is not None else "N/A"
     avg_res_str = f"{avg_res:.1f}s" if avg_res is not None else "N/A"
 
+    small_style = ParagraphStyle(
+        "FGSmall",
+        parent=styles["Normal"],
+        fontSize=8.2,
+        leading=11,
+        textColor=colors.HexColor("#475569"),
+        wordWrap="CJK",
+    )
+
+    def _cell(val: Any, bold: bool = False) -> Paragraph:
+        return Paragraph(xml_escape(str(val)), cell_bold_style if bold else cell_style)
+
     elements.append(Paragraph("1. Monitoring & Executive Summary", heading_style))
     summary_data = [
-        ["Metric", "Observed Value", "Metric", "Observed Value"],
-        ["Event Name", event_name, "Monitoring Duration", monitoring_duration_str],
-        ["Camera Source", camera_name, "Total Processed Frames", str(total_processed_frames)],
-        ["Peak Visible Crowd", str(peak_crowd), "Average Visible Crowd", str(avg_crowd)],
-        ["Peak Est. Density", peak_density, "Total Incidents", str(total_inc)],
-        ["Resolved Incidents", str(resolved_inc), "Unresolved Incidents", str(unresolved_inc)],
-        ["Avg Ack Time", avg_ack_str, "Avg Resolution Time", avg_res_str],
+        [_cell("Metric", True), _cell("Observed Value", True), _cell("Metric", True), _cell("Observed Value", True)],
+        [_cell("Event Name"), _cell(event_name), _cell("Monitoring Duration"), _cell(monitoring_duration_str)],
+        [_cell("Camera Source"), _cell(camera_name), _cell("Total Processed Frames"), _cell(total_processed_frames)],
+        [_cell("Peak Visible Crowd"), _cell(peak_crowd), _cell("Average Visible Crowd"), _cell(avg_crowd)],
+        [_cell("Peak Est. Density"), _cell(peak_density), _cell("Total Incidents"), _cell(total_inc)],
+        [_cell("Resolved Incidents"), _cell(resolved_inc), _cell("Unresolved Incidents"), _cell(unresolved_inc)],
+        [_cell("Avg Ack Time"), _cell(avg_ack_str), _cell("Avg Resolution Time"), _cell(avg_res_str)],
     ]
     summary_table = Table(summary_data, colWidths=[1.45 * inch, 1.9 * inch, 1.55 * inch, 1.8 * inch])
     summary_table.setStyle(
@@ -204,12 +223,12 @@ def generate_safety_report_pdf(
     sev_counts = Counter(i.get("severity", "Unknown") for i in incidents)
 
     if incidents:
-        dist_rows = [["Category", "Label", "Count"]]
+        dist_rows = [[_cell("Category", True), _cell("Label", True), _cell("Count", True)]]
         for t_name, cnt in sorted(type_counts.items()):
-            dist_rows.append(["Incident Type", t_name, str(cnt)])
+            dist_rows.append([_cell("Incident Type"), _cell(t_name), _cell(cnt)])
         for s_name in ("Critical", "High", "Moderate", "Low"):
             if sev_counts.get(s_name, 0) > 0:
-                dist_rows.append(["Severity", s_name, str(sev_counts[s_name])])
+                dist_rows.append([_cell("Severity"), _cell(s_name), _cell(sev_counts[s_name])])
         dist_table = Table(dist_rows, colWidths=[1.8 * inch, 3.4 * inch, 1.5 * inch])
         dist_table.setStyle(
             TableStyle(
@@ -231,16 +250,23 @@ def generate_safety_report_pdf(
     # Incident details table
     elements.append(Paragraph("3. Incident Details Log", heading_style))
     if incidents:
-        inc_rows = [["ID", "Type", "Severity", "Zone", "Timestamp", "Status"]]
+        inc_rows = [[
+            _cell("ID", True),
+            _cell("Type", True),
+            _cell("Severity", True),
+            _cell("Zone", True),
+            _cell("Timestamp", True),
+            _cell("Status", True),
+        ]]
         for inc in incidents[:30]:
             inc_rows.append(
                 [
                     Paragraph(xml_escape(str(inc.get("id", ""))[:18]), small_style),
                     Paragraph(xml_escape(str(inc.get("incident_type", ""))), small_style),
-                    str(inc.get("severity", "")),
+                    Paragraph(xml_escape(str(inc.get("severity", ""))), small_style),
                     Paragraph(xml_escape(str(inc.get("zone_name", ""))), small_style),
-                    str(inc.get("created_at", "")),
-                    str(inc.get("status", "")),
+                    Paragraph(xml_escape(str(inc.get("created_at", ""))), small_style),
+                    Paragraph(xml_escape(str(inc.get("status", ""))), small_style),
                 ]
             )
         inc_table = Table(

@@ -248,10 +248,36 @@ def _get_browser_playable_video(src_path: Path) -> Tuple[Path, str]:
     return src_path, _MEDIA_TYPE_MAP.get(ext, "video/mp4")
 
 
+def mount_frontend_spa(app: FastAPI) -> None:
+    """Mount built React SPA assets and catch-all routes onto a FastAPI app."""
+    dist_dir = BASE_DIR / "frontend" / "dist"
+    if not (dist_dir.exists() and (dist_dir / "index.html").exists()):
+        return
+
+    if not any(getattr(r, "name", "") == "frontend-assets" for r in app.router.routes):
+        app.mount(
+            "/assets",
+            StaticFiles(directory=str(dist_dir / "assets")),
+            name="frontend-assets",
+        )
+
+    @app.get("/", include_in_schema=False)
+    def serve_spa_root() -> FileResponse:
+        return FileResponse(str(dist_dir / "index.html"))
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        target = dist_dir / full_path
+        if full_path and target.exists() and target.is_file():
+            return FileResponse(str(target))
+        return FileResponse(str(dist_dir / "index.html"))
+
+
 def create_app(
     db: Optional[DatabaseManager] = None,
     model_manager: Optional[ModelManager] = None,
     processor: Optional[VideoProcessor] = None,
+    mount_spa: bool = True,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     owns_db = db is None
@@ -904,16 +930,8 @@ def create_app(
         )
 
     # Serve production React build if present
-    dist_dir = BASE_DIR / "frontend" / "dist"
-    if dist_dir.exists() and (dist_dir / "index.html").exists():
-        app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="frontend-assets")
-
-        @app.get("/{full_path:path}", include_in_schema=False)
-        def serve_spa(full_path: str) -> FileResponse:
-            target = dist_dir / full_path
-            if full_path and target.exists() and target.is_file():
-                return FileResponse(str(target))
-            return FileResponse(str(dist_dir / "index.html"))
+    if mount_spa:
+        mount_frontend_spa(app)
 
     return app
 

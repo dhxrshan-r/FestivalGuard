@@ -17,12 +17,16 @@ except ImportError:
 
 import uvicorn
 
-from api.main import app
+from api.main import create_app, mount_frontend_spa
+
+app = create_app(mount_spa=False)
+
 
 def _gpu_decorator(fn):  # type: ignore[no-untyped-def]
     if spaces is not None:
         return spaces.GPU(fn)
     return fn
+
 
 @_gpu_decorator
 def _zero_gpu_analyze(image_bgr):  # type: ignore[no-untyped-def]
@@ -58,17 +62,11 @@ try:
         _run_btn = gr.Button("Analyze Frame on ZeroGPU", variant="primary")
         _run_btn.click(fn=_zero_gpu_analyze, inputs=_img_in, outputs=[_img_out, _status_out])
 
-    # Keep React SPA catch-all route last so /gradio remains reachable
-    _spa_routes = [
-        r for r in app.router.routes if getattr(r, "name", "") == "serve_spa"
-    ]
-    for _r in _spa_routes:
-        app.router.routes.remove(_r)
-
     app = gr.mount_gradio_app(app, _gpu_blocks, path="/gradio")
-    app.router.routes.extend(_spa_routes)
 except ImportError:
     pass
+
+mount_frontend_spa(app)
 
 
 if __name__ == "__main__":
