@@ -252,7 +252,9 @@ def mount_frontend_spa(app: FastAPI) -> None:
     """Mount built React SPA assets and catch-all routes onto a FastAPI app."""
     dist_dir = BASE_DIR / "frontend" / "dist"
     if not (dist_dir.exists() and (dist_dir / "index.html").exists()):
+        print(f"[SPA] Skipping frontend mount; missing {dist_dir / 'index.html'}", flush=True)
         return
+    print(f"[SPA] Mounting React frontend from {dist_dir}", flush=True)
 
     if not any(getattr(r, "name", "") == "frontend-assets" for r in app.router.routes):
         app.mount(
