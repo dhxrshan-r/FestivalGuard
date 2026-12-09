@@ -70,7 +70,11 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
       setSamples(data);
       if (data.length > 0) setSampleName(data[0]);
     }).catch(() => {});
-    api.get('/cameras').then(({ data }) => setRegisteredCameras(data || [])).catch(() => {});
+    api.get('/cameras').then(({ data }) => {
+      const cams = data || [];
+      setRegisteredCameras(cams);
+      if (cams.length > 0) setSelectedCameraId(cams[0].id);
+    }).catch(() => {});
     api.get('/settings').then(({ data }) => {
       if (data?.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
     }).catch(() => {});
@@ -89,7 +93,11 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
   const handleStart = async () => {
     setError('');
     try {
-      if (selectedCameraId) {
+      if (sourceType === 'Registered Camera') {
+        if (!selectedCameraId) {
+          setError('Please select a registered camera (or add one in Settings & Admin).');
+          return;
+        }
         await api.post(`/cameras/${selectedCameraId}/start-monitoring`);
       } else if (sourceType === 'Uploaded Video') {
         if (!uploadFile) {
@@ -229,34 +237,23 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
 
       <Paper sx={{ p: 2, mb: 2 }}>
         <Grid container spacing={2} alignItems="center">
-          {registeredCameras.length > 0 && (
-            <Grid item xs={12} md={3}>
-              <TextField
-                select
-                label="Registered Camera (optional)"
-                fullWidth
-                size="small"
-                value={selectedCameraId}
-                onChange={(e) => setSelectedCameraId(e.target.value)}
-                helperText={selectedCameraId ? 'Start will monitor this registered camera' : 'Overrides source selection when chosen'}
-              >
-                <MenuItem value="">— None (use source below) —</MenuItem>
-                {registeredCameras.map((c) => (
-                  <MenuItem key={c.id} value={c.id}>{c.name} ({c.status})</MenuItem>
-                ))}
-              </TextField>
-            </Grid>
-          )}
           <Grid item xs={12} md={3}>
             <TextField
               select
               label="Video Source Type"
               fullWidth
               size="small"
+              InputLabelProps={{ shrink: true }}
               value={sourceType}
               onChange={(e) => setSourceType(e.target.value)}
             >
-              {['Sample Video', 'Uploaded Video', 'Local Webcam', 'RTSP / IP Camera URL'].map((opt) => (
+              {[
+                'Sample Video',
+                'Uploaded Video',
+                'Local Webcam',
+                'RTSP / IP Camera URL',
+                'Registered Camera',
+              ].map((opt) => (
                 <MenuItem key={opt} value={opt}>
                   {opt}
                 </MenuItem>
@@ -264,25 +261,33 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
             </TextField>
           </Grid>
 
-          <Grid item xs={12} md={4}>
+          <Grid item xs={12} md={5}>
             {sourceType === 'Sample Video' && (
               <TextField
                 select
                 label="Sample Clip"
                 fullWidth
                 size="small"
+                InputLabelProps={{ shrink: true }}
+                SelectProps={{ displayEmpty: true }}
                 value={sampleName}
                 onChange={(e) => setSampleName(e.target.value)}
               >
-                {samples.map((s) => (
-                  <MenuItem key={s} value={s}>
-                    {s}
+                {samples.length === 0 ? (
+                  <MenuItem value="" disabled>
+                    No sample clips available
                   </MenuItem>
-                ))}
+                ) : (
+                  samples.map((s) => (
+                    <MenuItem key={s} value={s}>
+                      {s}
+                    </MenuItem>
+                  ))
+                )}
               </TextField>
             )}
             {sourceType === 'Uploaded Video' && (
-              <Button variant="outlined" component="label" fullWidth>
+              <Button variant="outlined" component="label" fullWidth sx={{ height: 40 }}>
                 {uploadFile ? uploadFile.name : 'Choose MP4 / AVI / MOV / MKV'}
                 <input
                   type="file"
@@ -298,6 +303,7 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
                 label="Webcam Device Index"
                 fullWidth
                 size="small"
+                InputLabelProps={{ shrink: true }}
                 value={webcamIndex}
                 onChange={(e) => setWebcamIndex(e.target.value)}
               />
@@ -307,14 +313,39 @@ export default function LiveMonitoringPage({ user, telemetrySnap, onRefreshStatu
                 label="RTSP / HTTP Stream URL"
                 fullWidth
                 size="small"
+                InputLabelProps={{ shrink: true }}
                 placeholder="rtsp://user:pass@ip:554/stream"
                 value={rtspUrl}
                 onChange={(e) => setRtspUrl(e.target.value)}
               />
             )}
+            {sourceType === 'Registered Camera' && (
+              <TextField
+                select
+                label="Select Camera"
+                fullWidth
+                size="small"
+                InputLabelProps={{ shrink: true }}
+                SelectProps={{ displayEmpty: true }}
+                value={selectedCameraId}
+                onChange={(e) => setSelectedCameraId(e.target.value)}
+              >
+                {registeredCameras.length === 0 ? (
+                  <MenuItem value="" disabled>
+                    No registered cameras (add in Settings & Admin)
+                  </MenuItem>
+                ) : (
+                  registeredCameras.map((c) => (
+                    <MenuItem key={c.id} value={c.id}>
+                      {c.name} ({c.status})
+                    </MenuItem>
+                  ))
+                )}
+              </TextField>
+            )}
           </Grid>
 
-          <Grid item xs={12} md={5} sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Grid item xs={12} md={4} sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button
               variant="contained"
               startIcon={<PlayArrowIcon />}
