@@ -27,7 +27,6 @@ import ShieldIcon from '@mui/icons-material/Shield';
 import LogoutIcon from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import StorageIcon from '@mui/icons-material/Storage';
-import PsychologyIcon from '@mui/icons-material/Psychology';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
 import { api, buildWsUrl, getRefreshToken, getToken, setToken } from './api/client';
 import StatusChip from './components/StatusChip';
@@ -55,8 +54,7 @@ const NAV_ITEMS = [
   { id: 'map', label: 'Venue Map & Zones', icon: <MapIcon />, permission: null },
   { id: 'incidents', label: 'Incident Management', icon: <WarningAmberIcon />, permission: null },
   { id: 'analytics', label: 'Analytics & Reports', icon: <AssessmentIcon />, permission: null },
-  { id: 'datasets', label: 'Dataset Management', icon: <StorageIcon />, permission: null },
-  { id: 'models', label: 'Model Management', icon: <PsychologyIcon />, permission: null },
+  { id: 'registry', label: 'Datasets & Models', icon: <StorageIcon />, permission: null },
   { id: 'settings', label: 'Settings & Admin', icon: <SettingsIcon />, permission: null },
   { id: 'audit', label: 'Audit Logs', icon: <FactCheckIcon />, permission: 'view_audit_logs' },
   { id: 'health', label: 'System Health', icon: <MonitorHeartIcon />, permission: null },
@@ -277,8 +275,7 @@ export default function App() {
         {page === 'map' && <VenueMapPage user={user} telemetrySnap={telemetrySnap} />}
         {page === 'incidents' && <IncidentsPage user={user} />}
         {page === 'analytics' && <AnalyticsPage user={user} />}
-        {page === 'datasets' && <DatasetsModelsPage initialTab={0} />}
-        {page === 'models' && <DatasetsModelsPage initialTab={1} />}
+        {page === 'registry' && <DatasetsModelsPage />}
         {page === 'settings' && <SettingsPage user={user} />}
         {page === 'audit' && <AuditLogsPage />}
         {page === 'health' && <SystemHealthPage />}

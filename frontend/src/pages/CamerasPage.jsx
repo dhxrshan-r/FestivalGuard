@@ -99,19 +99,19 @@ export default function CamerasPage({ user }) {
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>Register Camera</Typography>
           <form onSubmit={handleCreate}>
             <Grid container spacing={2} alignItems="center">
-              <Grid item xs={12} md={3}>
+              <Grid item xs={12} sm={6} md={4} lg>
                 <TextField fullWidth size="small" label="Camera Name" required
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </Grid>
-              <Grid item xs={12} md={3}>
+              <Grid item xs={12} sm={6} md={4} lg>
                 <TextField select fullWidth size="small" label="Source Type"
                   value={form.source_type}
                   onChange={(e) => setForm({ ...form, source_type: e.target.value, source_ref: form.source_type === 'Sample Video' ? (samples[0] || '') : '' })}>
                   {SOURCE_TYPES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
                 </TextField>
               </Grid>
-              <Grid item xs={12} md={3}>
+              <Grid item xs={12} sm={12} md={4} lg>
                 {form.source_type === 'Sample Video' ? (
                   <TextField select fullWidth size="small" label="Sample Clip"
                     value={form.source_ref}
@@ -125,13 +125,16 @@ export default function CamerasPage({ user }) {
                     onChange={(e) => setForm({ ...form, source_ref: e.target.value })} />
                 )}
               </Grid>
-              <Grid item xs={12} md={1}>
-                <FormControlLabel
-                  control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
-                  label="Enabled" />
-              </Grid>
-              <Grid item xs={12} md={2}>
-                <Button type="submit" variant="contained" fullWidth>Add Camera</Button>
+              <Grid item xs={12} lg="auto">
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'space-between', lg: 'flex-end' }, gap: 2 }}>
+                  <FormControlLabel
+                    sx={{ m: 0, whiteSpace: 'nowrap' }}
+                    control={<Switch checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />}
+                    label="Enabled" />
+                  <Button type="submit" variant="contained" sx={{ whiteSpace: 'nowrap', px: 3 }}>
+                    Add Camera
+                  </Button>
+                </Box>
               </Grid>
             </Grid>
           </form>

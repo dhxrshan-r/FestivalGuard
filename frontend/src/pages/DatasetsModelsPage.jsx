@@ -47,12 +47,24 @@ export default function DatasetsModelsPage({ initialTab = 0 }) {
         No accuracy is shown here — measured results live in `docs/model_evaluation.md`.
       </Typography>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-        <Tab label="Datasets" />
-        <Tab label="Models" />
-      </Tabs>
-      <Box sx={{ mb: 1.5 }}>
-        <Button size="small" variant="outlined" onClick={load}>Refresh Registry</Button>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 1,
+          mb: 2,
+          borderBottom: '1px solid #E2E8F0',
+        }}
+      >
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+          <Tab label={`Datasets (${datasets.length})`} />
+          <Tab label={`Models (${models.length})`} />
+        </Tabs>
+        <Button size="small" variant="outlined" onClick={load} sx={{ mb: 0.5 }}>
+          Refresh Registry
+        </Button>
       </Box>
 
       {tab === 0 && (
