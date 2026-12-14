@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FestivalGuard AI — Final Presentation</title>
+  <style>
+    :root { --navy: #0B1F3A; --blue: #2563EB; --bg: #F1F5F9; --text: #0F172A; --muted: #475569; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    .controls { position: fixed; top: 12px; right: 16px; display: flex; gap: 8px; z-index: 100; }
+    .controls button { background: var(--navy); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    .slide { width: min(1040px, 94vw); min-height: 580px; margin: 28px auto; background: #fff; border-radius: 14px; padding: 44px 52px; box-shadow: 0 8px 30px rgba(15,23,42,.08); border-top: 8px solid var(--navy); display: flex; flex-direction: column; justify-content: space-between; page-break-after: always; }
+    .slide.hero { background: linear-gradient(135deg, #0B1F3A 0%, #1E3A5F 100%); color: #fff; border-top-color: #60A5FA; }
+    .slide.hero h1, .slide.hero h2, .slide.hero p { color: #fff; }
+    h1 { font-size: 2.2rem; margin: 0 0 12px; }
+    h2 { font-size: 1.6rem; color: var(--navy); margin: 0 0 18px; border-bottom: 2px solid #E2E8F0; padding-bottom: 8px; }
+    ul { line-height: 1.75; font-size: 1.05rem; padding-left: 22px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .card { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 16px 20px; }
+    .card h3 { margin: 0 0 8px; color: var(--blue); font-size: 1.05rem; }
+    .pipe { background: #0F172A; color: #E2E8F0; padding: 16px; border-radius: 10px; font-family: Consolas, monospace; font-size: 0.92rem; line-height: 1.6; overflow-x: auto; }
+    .footer { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); margin-top: 20px; }
+    .hero .footer { color: #CBD5E1; }
+    @media print { .controls { display: none; } body { background: #fff; } .slide { margin: 0; box-shadow: none; width: 100%; min-height: 100vh; border-radius: 0; } }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <button onclick="window.print()">Print / Save PDF</button>
+  </div>
+
+  <section class="slide hero">
+    <div>
+      <p style="letter-spacing: 2px; text-transform: uppercase; color: #93C5FD; font-weight: 700;">Final Project Presentation</p>
+      <h1>AI-Powered Festival Safety Monitor (FestivalGuard AI)</h1>
+      <p style="font-size: 1.2rem; opacity: 0.92;">Real-Time Crowd Safety Analytics, Multi-Hazard Detection &amp; Human-in-the-Loop Incident Platform</p>
+    </div>
+    <div class="grid2" style="margin-top: 24px;">
+      <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.2);">
+        <h3 style="color:#93C5FD;">Core Stack</h3>
+        <p style="margin:0;">FastAPI · SQLAlchemy + Alembic · YOLOv8 / OpenCV · React 18 + MUI 6</p>
+      </div>
+      <div class="card" style="background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.2);">
+        <h3 style="color:#93C5FD;">Presenter</h3>
+        <p style="margin:0;">Dharshan R. · CPU-First Local MVP + Production-Ready Deployment Path</p>
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 1 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>Problem Statement &amp; Design Principles</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Festival Crowd Hazards</h3>
+          <ul>
+            <li>Localized overcrowding at entry gates &amp; stage fronts</li>
+            <li>Blocked walkways &amp; emergency exit obstructions</li>
+            <li>Medical falls &amp; sustained lying posture</li>
+            <li>Sudden crowd surges, counter-flow &amp; gate bottlenecks</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Core Engineering Principles</h3>
+          <ul>
+            <li><strong>CPU-First:</strong> Background worker thread, frame skip, pose interval, 416px inference</li>
+            <li><strong>Privacy-First:</strong> Zero facial recognition; transient anonymous ByteTrack IDs</li>
+            <li><strong>Human-in-the-Loop:</strong> Potential-event alerts only; zero auto-actuation</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 2 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>End-to-End Runtime Workflow</h2>
+      <div class="pipe">
+        Video Source (Sample / Upload / Webcam / RTSP)<br/>
+        &nbsp;&nbsp;→ VideoProcessor Worker Thread (Interval Skip + Resize &le;960px)<br/>
+        &nbsp;&nbsp;→ [YOLOv8n+ByteTrack | Polygon Zones | Pathway | YOLOv8n-Pose Fall | Farneback Optical Flow]<br/>
+        &nbsp;&nbsp;→ RiskEngine (Level, Score &amp; Explainable Factors)<br/>
+        &nbsp;&nbsp;→ AlertEngine (Persistence Timers + 10s Cooldown + Snapshot + Rolling MP4 Clip)<br/>
+        &nbsp;&nbsp;→ SQLAlchemy DB (SQLite / PostgreSQL) + WebSocket / MJPEG / Prometheus /metrics<br/>
+        &nbsp;&nbsp;→ React Control-Room UI (Audio Cues + Incident Lifecycle + PDF/CSV Reports)
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 3 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>AI Detection &amp; Alerting Pipeline</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>5 Active Detection Modules</h3>
+          <ul>
+            <li><strong>CrowdDetector:</strong> YOLOv8n + ByteTrack (count, peak/avg, entry/exit, trend)</li>
+            <li><strong>ZoneManager:</strong> Rectangle &amp; Polygon ROIs, estimated <code>people/m&sup2;</code></li>
+            <li><strong>PathwayDetector:</strong> Time-gated occupancy/object blockage &amp; emergency exit escalation</li>
+            <li><strong>FallDetector:</strong> YOLOv8n-Pose 5-cue geometry + 2.5s persistence</li>
+            <li><strong>MotionDetector:</strong> Farneback surge, counter-flow &amp; gate bottlenecks</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Alerting &amp; Evidence</h3>
+          <ul>
+            <li>Persistence gates prevent single-frame false alarms</li>
+            <li>Cooldown + deduplication by <code>(incident_type, zone_name)</code></li>
+            <li>Attaches both <strong>JPEG snapshot</strong> and <strong>rolling MP4 clip</strong></li>
+            <li>Supports Email (SMTP), Webhook (Siren API), Twilio SMS/WhatsApp &amp; Web Audio chimes</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 4 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>Security, Database &amp; Multi-Stream Architecture</h2>
+      <ul>
+        <li><strong>Authentication &amp; RBAC:</strong> Argon2id password hashing (legacy bcrypt verified), HS256 JWT with <code>jti</code> revocation on logout, refresh-token rotation + reuse detection, DB-backed brute-force lockout, and role enforcement across Admin / Operator / Volunteer.</li>
+        <li><strong>Portable Database (Option B):</strong> SQLAlchemy 2.0 models + additive Alembic migrations (<code>0001</code>, <code>0002</code>) supporting SQLite locally and PostgreSQL via <code>DATABASE_URL</code> with zero data loss.</li>
+        <li><strong>Bounded Multi-Stream Pool:</strong> Isolated per-camera <code>VideoProcessor</code> + <code>ModelManager</code> workers capped by <code>FESTIVALGUARD_MAX_ACTIVE_STREAMS</code> so ByteTrack state never leaks across feeds.</li>
+      </ul>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 5 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>Engineering Workflow (M0–M9 &amp; Final Polish)</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Phased Delivery</h3>
+          <ul>
+            <li><strong>M0:</strong> Baseline audit (21 tests), data/dataset inventory</li>
+            <li><strong>M1–M2:</strong> SQLAlchemy + Alembic, Auth/RBAC hardening</li>
+            <li><strong>M3–M5:</strong> Camera registry, Polygon zones, Motion/Fall/Alert lifecycle</li>
+            <li><strong>M6–M9+:</strong> React Control Room, Analytics/Registries, Clips, Multi-stream Pool, Audio cues, CI/CD &amp; Prometheus</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>DevOps &amp; Observability</h3>
+          <ul>
+            <li>GitHub Actions CI (<code>.github/workflows/ci.yml</code>)</li>
+            <li>Multi-stage <code>Dockerfile</code> &amp; <code>docker-compose.yml</code> (Postgres, NGINX, Prometheus profiles)</li>
+            <li>Prometheus <code>/metrics</code> + <code>/healthz</code> probes</li>
+            <li>ONNX export script (<code>scripts/export_onnx.py</code>)</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 6 / 8</span></div>
+  </section>
+
+  <section class="slide">
+    <div>
+      <h2>Measured Verification &amp; Honest Limitations</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Verified Numbers</h3>
+          <ul>
+            <li>CPU Pipeline (pose off): <strong>117.8 ms/frame</strong> (~8.5 FPS)</li>
+            <li>CPU Pipeline (pose on, 96-frame demo): <strong>191 ms/frame</strong>, 4 incidents logged</li>
+            <li>CSRNet val (<code>n=32</code> ShanghaiTech): <strong>MAE 320.85, RMSE 492.41</strong> → disabled by default</li>
+            <li>Automated checks: <code>pytest</code>, <code>ruff</code>, frontend <code>npm test</code> &amp; <code>npm run build</code>, <code>verify_project.py</code></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Remaining External Dependencies</h3>
+          <ul>
+            <li>GPU retraining of CSRNet (Colab notebook ready)</li>
+            <li>Human-annotated scenario clips (night/rain/smoke) for event Precision/Recall</li>
+            <li>Live PostgreSQL server, RTSP/drone hardware &amp; external SMTP/Twilio keys</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="footer"><span>FestivalGuard AI</span><span>Slide 7 / 8</span></div>
+  </section>
+
+  <section class="slide hero">
+    <div>
+      <h2>Live Demonstration &amp; Q&amp;A</h2>
+      <ul>
+        <li>Login &amp; Role-Based Navigation + Alert Audio Cue Toggle</li>
+        <li>Camera Registry, Connection Test &amp; Multi-Stream Pool</li>
+        <li>Venue Map Polygon Zone Editor &amp; Live Monitoring Stream</li>
+        <li>Incident Snapshot + Rolling MP4 Video Clip &amp; PDF Safety Report</li>
+      </ul>
+    </div>
+    <div class="footer"><span>FestivalGuard AI — Thank You</span><span>Slide 8 / 8</span></div>
+  </section>
+</body>
+</html>

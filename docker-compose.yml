@@ -16,3 +16,49 @@ services:
       - ./outputs:/app/outputs
       - ./models:/app/models
     restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: festivalguard-postgres
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: festivalguard
+      POSTGRES_USER: festivalguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_pg}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U festivalguard"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: festivalguard-nginx
+    profiles: ["proxy"]
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - festivalguard
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: festivalguard-prometheus
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - festivalguard
+    restart: unless-stopped
+
+volumes:
+  pg_data:

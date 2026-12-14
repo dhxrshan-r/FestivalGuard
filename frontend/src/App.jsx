@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppBar,
   Box,
   Button,
@@ -10,7 +11,9 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Snackbar,
   Toolbar,
+  Tooltip,
   Typography,
   useMediaQuery,
   useTheme,
@@ -28,8 +31,11 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import StorageIcon from '@mui/icons-material/Storage';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
 import { api, buildWsUrl, getRefreshToken, getToken, setToken } from './api/client';
 import StatusChip from './components/StatusChip';
+import { playAlertChime, shouldTriggerAudioCue } from './utils/alertSound';
 import LoginPage from './pages/LoginPage';
 import OverviewPage from './pages/OverviewPage';
 import LiveMonitoringPage from './pages/LiveMonitoringPage';
@@ -69,7 +75,15 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [page, setPage] = useState('overview');
   const [telemetrySnap, setTelemetrySnap] = useState(null);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [alertToast, setAlertToast] = useState(null);
+  const soundEnabledRef = useRef(false);
+  const seenAlertIdsRef = useRef(new Set());
   const wsRef = useRef(null);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   useEffect(() => {
     const init = async () => {
@@ -110,7 +124,19 @@ export default function App() {
       wsRef.current = ws;
       ws.onmessage = (evt) => {
         try {
-          setTelemetrySnap(JSON.parse(evt.data));
+          const parsed = JSON.parse(evt.data);
+          setTelemetrySnap(parsed);
+          const alerts = parsed?.recent_alerts || [];
+          const fresh = alerts.find((a) => shouldTriggerAudioCue(a, seenAlertIdsRef.current));
+          alerts.forEach((a) => {
+            if (a?.id) seenAlertIdsRef.current.add(a.id);
+          });
+          if (fresh) {
+            setAlertToast(fresh);
+            if (soundEnabledRef.current) {
+              playAlertChime(fresh.severity);
+            }
+          }
         } catch {
           // Ignore malformed frame
         }
@@ -227,6 +253,16 @@ export default function App() {
             </Typography>
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Tooltip title={soundEnabled ? 'Mute alert audio cues' : 'Enable alert audio cues'}>
+              <IconButton
+                size="small"
+                color={soundEnabled ? 'primary' : 'default'}
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                aria-label={soundEnabled ? 'Mute alert audio cues' : 'Enable alert audio cues'}
+              >
+                {soundEnabled ? <VolumeUpIcon fontSize="small" /> : <VolumeOffIcon fontSize="small" />}
+              </IconButton>
+            </Tooltip>
             <StatusChip label={telemetrySnap?.status || 'Offline'} />
             <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
               {user.username} ({user.role})
@@ -280,6 +316,23 @@ export default function App() {
         {page === 'audit' && <AuditLogsPage />}
         {page === 'health' && <SystemHealthPage />}
       </Box>
+
+      <Snackbar
+        open={Boolean(alertToast)}
+        autoHideDuration={6000}
+        onClose={() => setAlertToast(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      >
+        <Alert
+          severity={alertToast?.severity === 'Critical' ? 'error' : 'warning'}
+          onClose={() => setAlertToast(null)}
+          role="status"
+          aria-live="assertive"
+          sx={{ width: '100%' }}
+        >
+          {alertToast ? `${alertToast.severity}: ${alertToast.incident_type} (${alertToast.zone_name})` : ''}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

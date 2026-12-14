@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
@@ -11,7 +13,7 @@ import uuid
 import cv2
 import numpy as np
 
-from config import BASE_DIR, SNAPSHOTS_DIR
+from config import BASE_DIR, CLIPS_DIR, SNAPSHOTS_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,104 @@ def save_snapshot(frame_bgr: np.ndarray, prefix: str = "incident") -> Optional[s
             return str(filepath)
     except Exception as exc:
         logger.exception("Failed to save incident snapshot: %s", exc)
+        return None
+
+
+def save_video_clip(
+    frames_bgr: Sequence[np.ndarray],
+    prefix: str = "incident",
+    fps: float = 6.0,
+) -> Optional[str]:
+    """Save a short sequence of BGR frames as an MP4 clip and return its relative path."""
+    valid = [f for f in frames_bgr if f is not None and f.size > 0]
+    if len(valid) < 2:
+        return None
+    try:
+        CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        short_id = uuid.uuid4().hex[:6]
+        safe_prefix = "".join(c if c.isalnum() or c in "-_" else "_" for c in prefix)
+        filename = f"{safe_prefix}_{stamp}_{short_id}.mp4"
+        filepath = CLIPS_DIR / filename
+
+        # Normalize to target size (max width 640) matching first valid frame
+        h0, w0 = valid[0].shape[:2]
+        if w0 > 640:
+            scale = 640.0 / float(w0)
+            target_w = 640
+            target_h = max(2, int(round(h0 * scale)) & ~1)
+        else:
+            target_w = max(2, w0 & ~1)
+            target_h = max(2, h0 & ~1)
+
+        out_fps = max(1.0, min(30.0, float(fps)))
+        writer = None
+        used_codec = None
+        for codec in ("avc1", "H264", "mp4v"):
+            fourcc = cv2.VideoWriter_fourcc(*codec)
+            candidate = cv2.VideoWriter(str(filepath), fourcc, out_fps, (target_w, target_h))
+            if candidate is not None and candidate.isOpened():
+                writer = candidate
+                used_codec = codec
+                break
+            if candidate is not None:
+                candidate.release()
+        if writer is None:
+            logger.warning("VideoWriter failed to open for clip %s", filepath)
+            return None
+        try:
+            for frame in valid:
+                resized = (
+                    cv2.resize(frame, (target_w, target_h))
+                    if (frame.shape[1] != target_w or frame.shape[0] != target_h)
+                    else frame
+                )
+                writer.write(resized)
+        finally:
+            writer.release()
+
+        # Re-encode mp4v -> H.264 if ffmpeg is present so HTML5 <video> plays everywhere
+        if used_codec == "mp4v":
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin:
+                h264_tmp = filepath.with_suffix(".h264.mp4")
+                try:
+                    res = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-y",
+                            "-i",
+                            str(filepath),
+                            "-c:v",
+                            "libx264",
+                            "-preset",
+                            "ultrafast",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-movflags",
+                            "+faststart",
+                            str(h264_tmp),
+                        ],
+                        capture_output=True,
+                        timeout=15,
+                        check=False,
+                    )
+                    if res.returncode == 0 and h264_tmp.exists() and h264_tmp.stat().st_size > 0:
+                        h264_tmp.replace(filepath)
+                    elif h264_tmp.exists():
+                        h264_tmp.unlink()
+                except Exception:
+                    if h264_tmp.exists():
+                        h264_tmp.unlink()
+
+        if not filepath.exists() or filepath.stat().st_size == 0:
+            return None
+        try:
+            return str(filepath.relative_to(BASE_DIR)).replace("\\", "/")
+        except ValueError:
+            return str(filepath)
+    except Exception as exc:
+        logger.exception("Failed to save incident video clip: %s", exc)
         return None
 
 

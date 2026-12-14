@@ -35,6 +35,9 @@ def main() -> int:
     parser.add_argument("--build-frontend", action="store_true")
     args = parser.parse_args()
 
+    # Load config first so YOLO_CONFIG_DIR stays inside the workspace
+    import config  # noqa: F401
+
     # Python environment / dependencies
     check("python_version", sys.version_info >= (3, 10), sys.version.split()[0])
     for mod in ("fastapi", "sqlalchemy", "alembic", "argon2", "psycopg", "cv2", "ultralytics", "torch"):

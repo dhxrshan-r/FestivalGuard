@@ -65,6 +65,7 @@ from config import (
     APP_SUBTITLE,
     APP_VERSION,
     BASE_DIR,
+    CLIPS_DIR,
     DEFAULT_SETTINGS,
     EVENT_NAME_DEFAULT,
     OUTPUTS_DIR,
@@ -73,6 +74,7 @@ from config import (
     SUPPORTED_VIDEO_EXTENSIONS,
 )
 from core.model_manager import ModelManager
+from detection.stream_pool import StreamPool
 from detection.video_processor import VideoProcessor
 from utils.auth import (
     ROLE_PERMISSIONS,
@@ -426,10 +428,12 @@ def create_app(
         settings=db_mgr.load_all_settings(),
         zones=db_mgr.load_zones(),
     )
+    pool = StreamPool(db=db_mgr)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         yield
+        pool.stop_all()
         proc.stop()
         proc.notifier.stop()
         if owns_db:
@@ -445,6 +449,7 @@ def create_app(
     app.state.db = db_mgr
     app.state.model_manager = mm
     app.state.processor = proc
+    app.state.stream_pool = pool
     app.state.uploaded_temp_path = None
 
     extra_origins = [
@@ -468,11 +473,48 @@ def create_app(
 
     SNAPSHOTS_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/snapshots", StaticFiles(directory=str(SNAPSHOTS_DIR)), name="snapshots")
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    app.mount("/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
 
     @app.get("/healthz", include_in_schema=False)
     def liveness_probe() -> Dict[str, str]:
         """Lightweight unauthenticated health probe for Docker and cloud load balancers."""
         return {"status": "ok", "version": APP_VERSION}
+
+    @app.get("/metrics", include_in_schema=False)
+    def prometheus_metrics() -> Response:
+        """Prometheus text-format operational metrics (no PII or secrets)."""
+        snap = proc.get_snapshot()
+        tel = snap.get("telemetry") or {}
+        pool_info = pool.summary()
+        rss_mb = psutil.Process(os.getpid()).memory_info().rss / (1024.0 * 1024.0)
+        lines = [
+            "# HELP festivalguard_db_healthy 1 if database connection is healthy.",
+            "# TYPE festivalguard_db_healthy gauge",
+            f"festivalguard_db_healthy {1 if db_mgr.is_healthy() else 0}",
+            "# HELP festivalguard_stream_running 1 if primary video stream is active.",
+            "# TYPE festivalguard_stream_running gauge",
+            f"festivalguard_stream_running {1 if snap.get('is_running') else 0}",
+            "# HELP festivalguard_people_count Latest detected person count on primary stream.",
+            "# TYPE festivalguard_people_count gauge",
+            f"festivalguard_people_count {int(tel.get('people_count', 0) or 0)}",
+            "# HELP festivalguard_processing_fps Latest primary stream processing FPS.",
+            "# TYPE festivalguard_processing_fps gauge",
+            f"festivalguard_processing_fps {float(snap.get('processing_fps', 0.0) or 0.0):.2f}",
+            "# HELP festivalguard_last_inference_ms Latest frame processing latency in ms.",
+            "# TYPE festivalguard_last_inference_ms gauge",
+            f"festivalguard_last_inference_ms {float(snap.get('last_inference_ms', 0.0) or 0.0):.2f}",
+            "# HELP festivalguard_processed_frames_total Total processed frames on primary stream.",
+            "# TYPE festivalguard_processed_frames_total counter",
+            f"festivalguard_processed_frames_total {int(snap.get('processed_frames', 0) or 0)}",
+            "# HELP festivalguard_pooled_streams_active Active concurrent pooled camera streams.",
+            "# TYPE festivalguard_pooled_streams_active gauge",
+            f"festivalguard_pooled_streams_active {int(pool_info.get('active_count', 0))}",
+            "# HELP festivalguard_process_ram_mb Backend process resident memory in MB.",
+            "# TYPE festivalguard_process_ram_mb gauge",
+            f"festivalguard_process_ram_mb {rss_mb:.2f}",
+        ]
+        return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     # ------------------------------------------------------------------
     # Authentication & Users
@@ -885,14 +927,11 @@ def create_app(
             raise HTTPException(status_code=500, detail="JPEG encoding failed.")
         return Response(content=buf.tobytes(), media_type="image/jpeg")
 
-    @app.get("/api/monitoring/stream.mjpg")
-    async def stream_mjpeg(token: Optional[str] = Query(default=None)) -> StreamingResponse:
-        _extract_ws_or_img_user(token)
-
+    def _mjpeg_stream_for(worker: VideoProcessor) -> StreamingResponse:
         async def _frame_generator() -> AsyncGenerator[bytes, None]:
             last_sent_count = -1
             while True:
-                snap = proc.get_snapshot()
+                snap = worker.get_snapshot()
                 frame_rgb = snap.get("frame_rgb")
                 processed_count = snap.get("processed_frames", 0)
                 if frame_rgb is not None and processed_count != last_sent_count:
@@ -914,6 +953,11 @@ def create_app(
             _frame_generator(),
             media_type="multipart/x-mixed-replace; boundary=frame",
         )
+
+    @app.get("/api/monitoring/stream.mjpg")
+    async def stream_mjpeg(token: Optional[str] = Query(default=None)) -> StreamingResponse:
+        _extract_ws_or_img_user(token)
+        return _mjpeg_stream_for(proc)
 
     @app.websocket("/api/ws/telemetry")
     async def telemetry_websocket(
@@ -1147,6 +1191,59 @@ def create_app(
         return {"stopped": True, "camera_id": camera_id}
 
     # ------------------------------------------------------------------
+    # Multi-stream concurrent pool (bounded by FESTIVALGUARD_MAX_ACTIVE_STREAMS)
+    # ------------------------------------------------------------------
+    @app.get("/api/streams")
+    def list_streams(
+        _user: Dict[str, Any] = Depends(get_current_user),
+    ) -> Dict[str, Any]:
+        return pool.summary()
+
+    @app.post("/api/streams/{camera_id}/start")
+    def start_pooled_stream(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("monitor_video")),
+    ) -> Dict[str, Any]:
+        cam = db_mgr.get_camera(camera_id)
+        if cam is None:
+            raise HTTPException(status_code=404, detail="Camera not found.")
+        if not cam.get("enabled"):
+            raise HTTPException(status_code=400, detail="Camera is disabled.")
+        source, label, is_live = _resolve_camera_source(
+            cam["source_type"], cam.get("source_ref")
+        )
+        ok, msg = pool.start_stream(camera_id, cam["name"], source, label, is_live=is_live)
+        if not ok:
+            db_mgr.record_camera_health(camera_id, "Offline", detail=msg)
+            raise HTTPException(status_code=400, detail=msg)
+        db_mgr.record_camera_health(camera_id, "Online", detail="Pooled stream started")
+        db_mgr.insert_audit_log(user["username"], user["role"], "START_POOLED_STREAM", cam["name"])
+        return {"started": True, "camera_id": camera_id, "message": msg, **pool.summary()}
+
+    @app.post("/api/streams/{camera_id}/stop")
+    def stop_pooled_stream(
+        camera_id: str,
+        user: Dict[str, Any] = Depends(require_permission("monitor_video")),
+    ) -> Dict[str, Any]:
+        stopped = pool.stop_stream(camera_id)
+        if not stopped:
+            raise HTTPException(status_code=404, detail="Active pooled stream not found.")
+        db_mgr.record_camera_health(camera_id, "Offline", detail="Pooled stream stopped")
+        db_mgr.insert_audit_log(user["username"], user["role"], "STOP_POOLED_STREAM", camera_id)
+        return {"stopped": True, "camera_id": camera_id, **pool.summary()}
+
+    @app.get("/api/streams/{camera_id}/stream.mjpg")
+    async def stream_pooled_mjpeg(
+        camera_id: str,
+        token: Optional[str] = Query(default=None),
+    ) -> StreamingResponse:
+        _extract_ws_or_img_user(token)
+        worker = pool.get_worker(camera_id)
+        if worker is None:
+            raise HTTPException(status_code=404, detail="Pooled stream not running.")
+        return _mjpeg_stream_for(worker)
+
+    # ------------------------------------------------------------------
     # Analytics, datasets & model registry (M7, disk/DB-backed, no fabrication)
     # ------------------------------------------------------------------
     @app.get("/api/analytics/summary")
@@ -1319,7 +1416,9 @@ def create_app(
                 item["is_pathway"] = True
             cleaned.append(item)
         db_mgr.save_zones(cleaned)
-        proc.update_configuration(db_mgr.load_all_settings(), cleaned)
+        cfg_now = db_mgr.load_all_settings()
+        proc.update_configuration(cfg_now, cleaned)
+        pool.update_configuration(cfg_now, cleaned)
         db_mgr.insert_audit_log(
             user["username"], user["role"], "UPDATE_ZONES", f"{len(cleaned)} zones"
         )
@@ -1343,6 +1442,7 @@ def create_app(
         current.update(updates)
         db_mgr.save_all_settings(current)
         proc.update_configuration(current)
+        pool.update_configuration(current)
         db_mgr.insert_audit_log(
             user["username"],
             user["role"],

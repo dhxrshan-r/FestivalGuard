@@ -17,3 +17,15 @@ checkpoint to `models/` (new filename — never overwrite existing weights witho
 approval), evaluate with `scripts/evaluate_models.py` and record results in
 `docs/model_evaluation.md` before flipping any enable flag. Do not start
 long-running training without explicit user approval.
+
+## GPU / Colab CSRNet Retraining & ONNX Export
+1. Open `notebooks/FestivalGuard_Model_Building_and_Evaluation.ipynb` in Google Colab (T4/L4 GPU).
+2. Point it at `datasets/festival_crowd/` (400 train / 316 val ShanghaiTech pairs) and run `train_csrnet_shanghaitech` for 20+ epochs.
+3. Save the resulting checkpoint as a new file under `models/`, then verify locally:
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\evaluate_models.py --max-samples 32
+   ```
+4. For ONNX/TensorRT edge deployment (requires `onnx` + `onnxruntime` installed):
+   ```powershell
+   .\.venv\Scripts\python.exe scripts\export_onnx.py --imgsz 416 --out-dir models\onnx
+   ```

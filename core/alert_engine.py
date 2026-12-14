@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from config import RECOMMENDED_ACTIONS
 from utils.database import DatabaseManager
-from utils.helpers import save_snapshot
+from utils.helpers import save_snapshot, save_video_clip
 
 if TYPE_CHECKING:
     from core.notifier import NotificationDispatcher
@@ -56,9 +56,13 @@ class AlertEngine:
         overcrowding_persistence_sec: float = 3.0,
         video_timestamp: Optional[str] = None,
         current_time: Optional[float] = None,
+        clip_frames: Optional[Sequence[np.ndarray]] = None,
+        clip_fps: float = 6.0,
     ) -> List[Dict[str, Any]]:
         """Evaluate all detection outputs and generate or update alerts."""
         now = current_time if current_time is not None else time.monotonic()
+        self._active_clip_frames = clip_frames
+        self._active_clip_fps = clip_fps
         generated_alerts: List[Dict[str, Any]] = []
 
         # 1. Zone overcrowding & critical density
@@ -275,6 +279,7 @@ class AlertEngine:
             if alert:
                 generated_alerts.append(alert)
 
+        self._active_clip_frames = None
         return generated_alerts
 
     def record_camera_offline(
@@ -341,6 +346,17 @@ class AlertEngine:
             if frame_bgr is not None
             else None
         )
+        clip_frames = getattr(self, "_active_clip_frames", None)
+        clip_fps = float(getattr(self, "_active_clip_fps", 6.0))
+        clip_path = (
+            save_video_clip(
+                clip_frames,
+                prefix=incident_type.lower().replace(" ", "_"),
+                fps=clip_fps,
+            )
+            if clip_frames and len(clip_frames) >= 2
+            else None
+        )
         action = RECOMMENDED_ACTIONS.get(
             incident_type, "Inspect the incident and notify control-room staff."
         )
@@ -354,6 +370,7 @@ class AlertEngine:
             video_timestamp=video_timestamp,
             measurements=measurements,
             snapshot_path=snapshot_path,
+            clip_path=clip_path,
         )
         self._last_alert_time[key] = now
         self._active_incident_ids[key] = inc_id

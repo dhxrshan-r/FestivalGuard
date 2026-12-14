@@ -47,6 +47,7 @@ class Incident(Base):
     recommended_action = Column(Text, nullable=False)
     status = Column(String(32), nullable=False, default="Open")
     snapshot_path = Column(String(512))
+    clip_path = Column(String(512))
     assigned_to = Column(String(128))
     acknowledged_at = Column(String(32))
     resolved_at = Column(String(32))

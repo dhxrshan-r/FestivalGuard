@@ -13,7 +13,7 @@ import { api } from '../api/client';
 import StatusChip from '../components/StatusChip';
 
 const SEVERITIES = ['All', 'Low', 'Moderate', 'High', 'Critical'];
-const STATUSES = ['All', 'Open', 'Acknowledged', 'Assigned', 'Resolved'];
+const STATUSES = ['All', 'Open', 'Acknowledged', 'Assigned', 'In Progress', 'Resolved', 'Closed', 'Dismissed'];
 
 export default function IncidentsPage({ user }) {
   const [incidents, setIncidents] = useState([]);
@@ -128,6 +128,7 @@ export default function IncidentsPage({ user }) {
       ) : (
         incidents.map((inc) => {
           const snapFilename = inc.snapshot_path ? inc.snapshot_path.split('/').pop() : null;
+          const clipFilename = inc.clip_path ? inc.clip_path.split('/').pop() : null;
           return (
             <Paper key={inc.id} sx={{ p: 2, mb: 2 }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', mb: 1.5 }}>
@@ -174,12 +175,22 @@ export default function IncidentsPage({ user }) {
                       component="img"
                       src={`/snapshots/${snapFilename}`}
                       alt="Incident Snapshot"
-                      sx={{ width: '100%', borderRadius: 1, border: '1px solid #E2E8F0' }}
+                      sx={{ width: '100%', borderRadius: 1, border: '1px solid #E2E8F0', mb: clipFilename ? 1 : 0 }}
                     />
                   ) : (
-                    <Typography variant="caption" color="text.secondary">
+                    <Typography variant="caption" color="text.secondary" display="block">
                       No snapshot captured.
                     </Typography>
+                  )}
+                  {clipFilename && (
+                    <Box
+                      component="video"
+                      src={`/clips/${clipFilename}`}
+                      controls
+                      preload="metadata"
+                      aria-label={`Incident ${inc.id} video clip`}
+                      sx={{ width: '100%', borderRadius: 1, border: '1px solid #E2E8F0' }}
+                    />
                   )}
                 </Grid>
 

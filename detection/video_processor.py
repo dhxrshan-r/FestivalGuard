@@ -97,6 +97,7 @@ class VideoProcessor:
         self.latest_telemetry: Dict[str, Any] = self._default_telemetry()
         self.telemetry_history: Deque[Dict[str, Any]] = deque(maxlen=max_hist)
         self.recent_alerts: Deque[Dict[str, Any]] = deque(maxlen=25)
+        self._clip_buffer: Deque[np.ndarray] = deque(maxlen=24)
 
         self.total_frames_read: int = 0
         self.processed_frames: int = 0
@@ -191,6 +192,7 @@ class VideoProcessor:
             self.model_manager.reset_trackers()
             self.latest_telemetry = self._default_telemetry()
             self.telemetry_history.clear()
+            self._clip_buffer.clear()
             self.total_frames_read = 0
             self.processed_frames = 0
             self.skipped_frames = 0
@@ -326,6 +328,7 @@ class VideoProcessor:
             self.latest_telemetry = self._default_telemetry()
             self.telemetry_history.clear()
             self.recent_alerts.clear()
+            self._clip_buffer.clear()
             self.total_frames_read = 0
             self.processed_frames = 0
             self.skipped_frames = 0
@@ -743,7 +746,18 @@ class VideoProcessor:
         if cfg.get("enable_motion", True):
             annotated = MotionDetector.draw_flow_arrows(annotated, motion_result)
 
-        # 9. Centralized Alert Engine
+        # 9. Centralized Alert Engine (buffer downscaled annotated frames for short clip evidence)
+        if w > 640:
+            clip_scale = 640.0 / float(w)
+            clip_frame = cv2.resize(annotated, (640, max(2, int(round(h * clip_scale)) & ~1)))
+        else:
+            clip_frame = annotated.copy()
+        self._clip_buffer.append(clip_frame)
+        clip_fps = max(
+            2.0,
+            min(15.0, float(self.source_fps or 12.0) / max(1, int(cfg.get("frame_interval", 2)))),
+        )
+
         camera_name = str(cfg.get("camera_name", "Main Festival Cam 01"))
         new_alerts = self.alert_engine.process_frame_events(
             camera_name=camera_name,
@@ -757,6 +771,8 @@ class VideoProcessor:
             ),
             video_timestamp=video_timestamp,
             current_time=now_logic,
+            clip_frames=list(self._clip_buffer),
+            clip_fps=clip_fps,
         )
 
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0

@@ -4,6 +4,7 @@
 # stack); enabling all rules now would churn frozen code without improving
 # correctness. Tighten incrementally per-module as legacy code is touched.
 target-version = "py310"
+extend-exclude = ["notebooks"]
 
 [lint]
 select = ["F", "E9"]

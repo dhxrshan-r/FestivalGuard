@@ -165,6 +165,7 @@ class DatabaseManager:
         snapshot_path: Optional[str] = None,
         incident_id: Optional[str] = None,
         created_at: Optional[str] = None,
+        clip_path: Optional[str] = None,
     ) -> str:
         inc_id = incident_id or (
             f"INC-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
@@ -186,6 +187,7 @@ class DatabaseManager:
                     recommended_action=recommended_action,
                     status="Open",
                     snapshot_path=snapshot_path,
+                    clip_path=clip_path,
                 )
             )
             session.commit()
